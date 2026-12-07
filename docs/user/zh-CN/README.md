@@ -192,7 +192,7 @@ Rust；前端是静态文件。Rust 后端迁移（T17）**已封存**——没�
 ```
 core/          与界面无关的逻辑（29 个模块）
 webui/         网页界面
-  server.py      本地服务 + JSON API（48 个接口，只用标准库）
+  server.py      本地服务 + JSON API（49 个接口，只用标准库）
                加 --stdio 就不开端口，改用一行一条 JSON 的协议（给 Tauri 外壳用）
   api.py         与传输无关的分发层（HTTP 与 stdio 共用）
   stdio.py       stdio 传输：stdout 只走协议，日志一律 stderr
