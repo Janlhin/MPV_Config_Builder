@@ -1,0 +1,66 @@
+# Goal-first UI (`webui/static/app.html`)
+
+> Active engineering note. Added 2026-12-07.
+
+## Why
+
+The nine-page UI exposed everything at once: four "modes" to choose before doing
+anything, the same sidebar sections repeated across pages, and the generated
+`mpv.conf` text always on screen. The goal-first page asks one question first —
+*what do you want to improve?* — and translates the answer into keys.
+
+It is an additional entry, not a rewrite: the old pages stay reachable from the
+⋯ menu ("Classic interface"), and no write rule changed.
+
+## Shape
+
+One page, hash routes, no full reloads between screens:
+
+| Route | Screen |
+|---|---|
+| `#/start` | First run / change target: detected config folders, or a pasted path |
+| `#/home` | Six tiles: four goals + Check my config + Keyboard shortcuts |
+| `#/goal/<id>` | 2–4 plain choices for one goal (`sharp`, `smooth`, `subs`, `power`) |
+| `#/all` | All settings: the option database, searchable, grouped |
+| `#/check` | Checkup: `core.conflicts` results, one-click fixes where unambiguous |
+| `#/keys` | Shortcuts: press-to-rebind, swap on clash |
+| `#/backups` | Backups: what a restore brings back / removes, confirm, restore |
+
+Every screen that writes `mpv.conf` shares one bottom bar: change count,
+"View mpv.conf" (a diff drawer) and a single **Save**. After saving, an
+**Undo** toast restores the backup that save just made.
+
+## Data and writes
+
+- `GET /api/goals?target=&content=anime|live` → goals, options and
+  `fixes`. Definitions live in `core/goals.py` (UI-agnostic, bilingual via `T()`).
+  Shader and frame-interpolation choices are resolved against files that
+  actually exist in the target, using the same slots as the Basic presets.
+  Options whose files are missing are listed with `available: false` and a note,
+  never silently swapped.
+- Saving uses the existing `POST /api/config/apply` in `merge` mode with
+  `source = <target>/mpv.conf`: only touched lines change, a backup is written
+  first, the original encoding is kept, `[profile]` sections are untouched.
+- Undo and Backups use `POST /api/restore`, which backs up the current file
+  before overwriting it.
+- Shortcuts use `/api/keys/save`, or `/api/keys/promote` when the active keymap
+  is the bundled `input_uosc.conf` (so mpv-lazy updates don't overwrite edits).
+- `core.goals.CONFLICT_FIXES` only covers rules whose fix is unambiguous. Other
+  rules show the reason and suggestion without a button.
+
+## Conventions
+
+- `body[data-shell="app"]` makes `api.js` install only the Tauri window
+  controls and theme — no old top nav, status bar or global search.
+- All text goes through `I18N.t('app.*')`; both tables are in `i18n.js`.
+  Option-group names from the database are mapped through `app.grp.*`.
+- No emoji in this page; icons are inline stroke SVG.
+- `app.css` is independent of `style.css`, so the old pages are unaffected.
+
+## Known gaps
+
+- Checkup rule texts in `core/conflicts.py` exist in Chinese only, so they stay
+  Chinese in the English UI (same as the classic pages).
+- Folder selection is a typed path; there is no native folder picker yet.
+- The goal-first page is not yet the default entry: `index.html` still opens
+  first in the browser and in the Tauri shell.
