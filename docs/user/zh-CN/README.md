@@ -119,8 +119,8 @@ Tauri 外壳（实机那半要 `cargo build` 出 exe 才跑）。
 界面相关的实机验证（需要本机有 Edge/Chrome，脚本会自己起后端）：
 
 ```powershell
-python tools\verify.py topnav     # 9 个页面的顶栏入口
-python tools\verify.py stdio      # 9 个页面跑在 stdio 通道上
+python tools\verify.py topnav     # 9 个旧版页面的顶栏入口
+python tools\verify.py stdio      # 9 个旧版页面跑在 stdio 通道上
 python tools\verify.py tauri      # Tauri 外壳（静态 18 项；实机要 exe）
 ```
 
@@ -196,7 +196,7 @@ webui/         网页界面
                加 --stdio 就不开端口，改用一行一条 JSON 的协议（给 Tauri 外壳用）
   api.py         与传输无关的分发层（HTTP 与 stdio 共用）
   stdio.py       stdio 传输：stdout 只走协议，日志一律 stderr
-  static/        9 个页面
+  static/        10 个页面（9 个旧版 + 目标优先的 app.html）
 tauri/         Tauri 桌面外壳（Rust + 系统 WebView2；安装包暂未出，见打包文档）
   src-tauri/     Rust 侧：spawn 后端走 stdio、注入同名 __MPVCB_INVOKE__、
                  直接加载 webui/static（不复制第二份）；cargo build 后跑 exe
