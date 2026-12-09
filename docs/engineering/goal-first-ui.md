@@ -65,6 +65,21 @@ should feel like part of a video player, not a settings form.
   which ships with Windows 10+). No font files are bundled or fetched.
 - The light theme keeps the same layout with a darker amber for contrast.
 
+## Advanced layout (two-pane, optional)
+
+For people who know what they want, the ⋯ menu has **Two-pane layout
+(advanced)**. It is off by default and remembered in `localStorage`
+(`mpvcb.layout = "panes"`). Same data, same write path; only the arrangement
+changes:
+
+- A sidebar lists the four goals (with a dot when one has a pending change) and
+  the tools: Check my config, Keyboard shortcuts, Backups, All settings. There
+  is no separate home screen: `#/home` opens the first goal.
+- Goal pages drop the illustration and show **What this writes** under the
+  choices: each key the picked choice sets, with its current value and the new
+  one (keys it comments out are marked as such).
+- The mpv.conf diff docks as a right-hand column instead of covering the page.
+
 ## Conventions
 
 - `body[data-shell="app"]` makes `api.js` install only the Tauri window
