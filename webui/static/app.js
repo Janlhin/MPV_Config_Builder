@@ -74,7 +74,7 @@
     check: null,
     keys: null, keyEdits: {}, capture: null, clash: null,
     backups: null, openBk: null, confirmBk: null, bkText: {},
-    candidates: [], pick: ''
+    candidates: [], pick: '', picking: false
   };
 
   const store = {
@@ -467,7 +467,9 @@
     return '<h1>' + esc(L('start.h1')) + '</h1><p class="lede">' + esc(list.length ? L('start.sub') : L('start.none')) + '</p>' +
       '<div class="choices">' + list.map(choice).join('') + '</div>' +
       '<div class="row-label" style="margin-top:16px"><label class="sr" for="startPath">' + esc(L('start.other')) + '</label>' +
-      '<input id="startPath" class="search" placeholder="' + esc(L('start.otherPh')) + '" value="' + esc(S.pick && !list.some((d) => d.path === S.pick) ? S.pick : '') + '"></div>' +
+      '<input id="startPath" class="search" placeholder="' + esc(L('start.otherPh')) + '" value="' + esc(S.pick && !list.some((d) => d.path === S.pick) ? S.pick : '') + '">' +
+      '<button type="button" class="btn" data-act="browse"' + (S.picking ? ' disabled' : '') + '>' + esc(L('start.browse')) + '</button></div>' +
+      (S.picking ? '<p class="muted" role="status">' + esc(L('start.picking')) + '</p>' : '') +
       '<div class="row-label"><button type="button" class="btn primary" data-act="start-go"' + (S.pick ? '' : ' disabled') + '>' + esc(L('start.go')) + '</button>' +
       '<span class="muted">' + esc(L('start.later')) + '</span></div>' +
       '<p class="foot-note">' + esc(L('start.noMpv')) + ' <a href="downloads.html">' + esc(L('start.getLazy')) + '</a></p>';
@@ -597,6 +599,16 @@
       toast(L('bk.done', { when: when(b.mtime) }));
     },
     cand(arg) { S.pick = arg; render(); },
+    async browse() {                            // 对话框在后端线程里开，这里轮询到 done
+      if (S.picking) return;
+      S.picking = true; render();
+      let r = await API.pickDir({ start: true, initial: S.pick || S.target });
+      while (r && r.ok && !r.done) r = await API.pickDir();
+      S.picking = false;
+      if (!r || !r.ok) { render(); toast((r && r.detail) || L('start.bad'), { err: true }); return; }
+      if (r.path) S.pick = r.path;
+      render();
+    },
     async 'start-go'() {
       if (!S.pick) return;
       const r = await API.backups(S.pick);       // 后端顺带校验这个目录能不能用

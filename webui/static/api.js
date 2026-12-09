@@ -127,6 +127,8 @@ const API = {
     + (target ? '&target=' + encodeURIComponent(target) : '')),
   backups: (target) => API.get('/api/backups'
     + (target ? '?target=' + encodeURIComponent(target) : '')),
+  // 系统文件夹对话框：start 一次，之后轮询到 done（docs/engineering/goal-first-ui.md）
+  pickDir: (b) => API.post('/api/pickdir', b || {}),
   downloads: (target, kind) => API.get('/api/downloads'
     + (target ? '?target=' + encodeURIComponent(target) : '')
     + (kind ? (target ? '&' : '?') + 'kind=' + encodeURIComponent(kind) : '')),
