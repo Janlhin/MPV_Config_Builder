@@ -1559,7 +1559,8 @@ class Handler(BaseHTTPRequestHandler):
                 api.Request(path=path, method="GET", query=query)))
 
         if path == "/":
-            path = "/index.html"
+            # 默认入口是目标优先界面；老的模式选择页仍在 /index.html（docs/engineering/goal-first-ui.md）
+            path = "/app.html"
         target = (STATIC / path.lstrip("/")).resolve()
         # 用真正的路径包含判断，不用字符串前缀（/a/static_evil 会骗过 /a/static 的前缀检查）
         if not _inside(target, [STATIC]) or not target.is_file():

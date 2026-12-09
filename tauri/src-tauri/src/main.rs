@@ -419,7 +419,8 @@ fn main() {
             tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
-                tauri::WebviewUrl::App(PathBuf::from("index.html")),
+                // 默认入口：目标优先界面（老的模式选择页 index.html 从 ⋯ 菜单进）
+                tauri::WebviewUrl::App(PathBuf::from("app.html")),
             )
             .title("MPV Config Builder")
             .inner_size(1280.0, 860.0)

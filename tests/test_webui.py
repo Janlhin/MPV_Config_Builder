@@ -95,6 +95,13 @@ class WebUITest(unittest.TestCase):
 
     # ---------- 用例 ----------
 
+    def test_root_opens_goal_first_page(self):
+        """「/」默认进目标优先界面（app.html）；老的模式选择页仍可直接访问。"""
+        with urllib.request.urlopen(self.base + "/", timeout=20) as r:
+            self.assertIn('data-page="app"', r.read().decode("utf-8"))
+        with urllib.request.urlopen(self.base + "/index.html", timeout=20) as r:
+            self.assertIn('data-page="index"', r.read().decode("utf-8"))
+
     def test_status_and_options(self):
         st = self.get("/api/status")
         self.assertIn("version", st)
