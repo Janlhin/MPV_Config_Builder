@@ -32,6 +32,9 @@ sha256 `f802f317e2fa22116984d49a8f814721e320cd55ea5ee27d1a23d32595bfe5f9`。
 
 import collections as _collections
 
+# 文案双语：T(中文, English)。中文分支逐字保持原样（快照测试守着），英文只在 lang=en 时出现。
+from .i18n import T
+
 # 手册标注为「--vo=gpu-next 独占」的选项：vo=gpu 下写了也不生效
 GPU_NEXT_ONLY = {
     "gamut-mapping-mode", "target-gamut", "tone-mapping-visualize",
@@ -332,9 +335,13 @@ def _is_shader_superres(name):
 def _rule_sigmoid_vs_linear(ctx):
     v = ctx["values"]
     if _truthy(v, "sigmoid-upscaling") and _truthy(v, "linear-upscaling"):
-        return _Conflict("sigmoid-upscaling 与 linear-upscaling 同时开启",
-                "手册明确写着这两个不兼容，sigmoid 会取代 linear —— 也就是说 linear-upscaling 白设了。",
-                "把 linear-upscaling 关掉（或者设成 no），只留 sigmoid-upscaling。")
+        return _Conflict(T("sigmoid-upscaling 与 linear-upscaling 同时开启",
+                           "sigmoid-upscaling and linear-upscaling are both on"),
+                T("手册明确写着这两个不兼容，sigmoid 会取代 linear —— 也就是说 linear-upscaling 白设了。",
+                  "The manual says these two are incompatible and sigmoid replaces linear, "
+                  "so linear-upscaling does nothing."),
+                T("把 linear-upscaling 关掉（或者设成 no），只留 sigmoid-upscaling。",
+                  "Turn linear-upscaling off (or set it to no) and keep only sigmoid-upscaling."))
 
 
 # 依据：手册原文。``--linear-upscaling`` 条目：「This is not usually recommended
@@ -345,9 +352,11 @@ def _rule_linear_upscaling_alone(ctx):
     v = ctx["values"]
     # 注意：只在 sigmoid 没开的时候才报，否则上一条已经说清楚了，重复报等于噪音
     if _truthy(v, "linear-upscaling") and not _truthy(v, "sigmoid-upscaling"):
-        return _Conflict("linear-upscaling 单独开启",
-                "手册：这个选项除了测试/特殊目的外通常不推荐，建议改用 sigmoid-upscaling 或两个都关掉。",
-                "除非你在做对照实验，否则关掉它。")
+        return _Conflict(T("linear-upscaling 单独开启", "linear-upscaling is on by itself"),
+                T("手册：这个选项除了测试/特殊目的外通常不推荐，建议改用 sigmoid-upscaling 或两个都关掉。",
+                  "Manual: not usually recommended except for testing or specific purposes; "
+                  "use sigmoid-upscaling instead, or keep both off."),
+                T("除非你在做对照实验，否则关掉它。", "Turn it off unless you are running a comparison."))
 
 
 # ---- 插值补帧 ----
@@ -357,10 +366,14 @@ def _rule_linear_upscaling_alone(ctx):
 @_kv("interp_needs_sync", "error", ["interpolation", "video-sync"])
 def _rule_interp_needs_sync(ctx):
     if ctx["interp"] and not ctx["video_sync"].startswith("display"):
-        return _Conflict("interpolation=yes 但 video-sync 不是 display- 模式",
-                "手册原文：这需要把 video-sync 设为 display- 模式之一，否则插值会被静默禁用 —— "
-                "你看到的就是「开了但没效果」。",
-                "把 video-sync 设成 display-resample（或 display-resample-vdrop）。")
+        return _Conflict(T("interpolation=yes 但 video-sync 不是 display- 模式",
+                           "interpolation=yes but video-sync is not a display- mode"),
+                T("手册原文：这需要把 video-sync 设为 display- 模式之一，否则插值会被静默禁用 —— "
+                  "你看到的就是「开了但没效果」。",
+                  "The manual says this needs video-sync set to one of the display- modes, or "
+                  "interpolation is silently disabled. That is why it looks on but does nothing."),
+                T("把 video-sync 设成 display-resample（或 display-resample-vdrop）。",
+                  "Set video-sync to display-resample (or display-resample-vdrop)."))
 
 
 # 依据：**设计判断，手册没有这一条** —— vpy 补帧脚本是 mpv 之外的东西，手册管不着它。
@@ -368,9 +381,13 @@ def _rule_interp_needs_sync(ctx):
 @_kv("interp_with_memc", "warn", ["interpolation", "vf"])
 def _rule_interp_with_memc(ctx):
     if ctx["interp"] and ctx["memc"]:
-        return _Conflict("内置插值和外挂补帧脚本同时开着",
-                "vpy 脚本已经在造中间帧了，mpv 再插一次等于插两遍：画面可能更糊、负载翻倍。",
-                "二选一：要么关掉 interpolation，要么不挂补帧脚本。")
+        return _Conflict(T("内置插值和外挂补帧脚本同时开着",
+                           "Built-in interpolation and an interpolation script are both on"),
+                T("vpy 脚本已经在造中间帧了，mpv 再插一次等于插两遍：画面可能更糊、负载翻倍。",
+                  "The vpy script already creates in-between frames; mpv interpolating again does it "
+                  "twice: the picture may get blurrier and the load doubles."),
+                T("二选一：要么关掉 interpolation，要么不挂补帧脚本。",
+                  "Pick one: turn interpolation off, or don't load the interpolation script."))
 
 
 # 依据：一半手册、一半建议，分开说 ——
@@ -382,9 +399,12 @@ def _rule_interp_with_memc(ctx):
 @_kv("interp_no_tscale", "info", ["interpolation", "tscale"])
 def _rule_interp_no_tscale(ctx):
     if ctx["interp"] and not _val(ctx["values"], "tscale"):
-        return _Conflict("开了插值但没指定 tscale",
-                "tscale 决定时间方向用什么算法重采样，不写就用默认 oversample（最清晰、也最容易抖）。",
-                "可以试试 catmull_rom 或 mitchell，比默认更平滑。")
+        return _Conflict(T("开了插值但没指定 tscale", "Interpolation is on but tscale is not set"),
+                T("tscale 决定时间方向用什么算法重采样，不写就用默认 oversample（最清晰、也最容易抖）。",
+                  "tscale picks the filter used across time. Without it mpv uses the default "
+                  "oversample (sharpest, but also the most prone to judder)."),
+                T("可以试试 catmull_rom 或 mitchell，比默认更平滑。",
+                  "Try catmull_rom or mitchell for smoother motion than the default."))
 
 
 # ---- 去色带 ----
@@ -395,9 +415,10 @@ def _rule_interp_no_tscale(ctx):
 def _rule_deband_zero_iterations(ctx):
     it = ctx["deband_iterations"]
     if ctx["deband"] and it is not None and it <= 0:
-        return _Conflict("deband 开着，但 deband-iterations=0",
-                "迭代次数为 0 等于不做去色带，开了个寂寞。",
-                "改成 1~4；一般 2 就够。")
+        return _Conflict(T("deband 开着，但 deband-iterations=0", "deband is on, but deband-iterations=0"),
+                T("迭代次数为 0 等于不做去色带，开了个寂寞。",
+                  "Zero iterations means no debanding at all, so turning deband on does nothing."),
+                T("改成 1~4；一般 2 就够。", "Use 1-4; 2 is usually enough."))
 
 
 # 依据：手册原文。``--deband-iterations`` 条目：「Note that the strength of each step
@@ -407,9 +428,11 @@ def _rule_deband_iterations_high(ctx):
     it = ctx["deband_iterations"]
     # elif：iterations<=0 时上面那条已经报了，这里不重复
     if ctx["deband"] and it is not None and it > 4:
-        return _Conflict(f"deband-iterations={it:g} 偏高",
-                "手册：每一步强度下降很快，>4 实际上是无用的，只是更慢。",
-                "降到 4 以内。")
+        return _Conflict(T(f"deband-iterations={it:g} 偏高", f"deband-iterations={it:g} is high"),
+                T("手册：每一步强度下降很快，>4 实际上是无用的，只是更慢。",
+                  "Manual: each step's strength falls off very quickly, so values above 4 are "
+                  "practically useless, just slower."),
+                T("降到 4 以内。", "Keep it at 4 or below."))
 
 
 # 依据：手册原文。``--deband-range`` 条目：「If you increase the ``--deband-iterations``,
@@ -418,9 +441,12 @@ def _rule_deband_iterations_high(ctx):
 def _rule_deband_range_vs_iterations(ctx):
     it, rng = ctx["deband_iterations"], ctx["deband_range"]
     if ctx["deband"] and it is not None and rng is not None and it >= 3 and rng >= 32:
-        return _Conflict("去色带迭代多 + 半径大，容易糊细节",
-                "手册建议：增加 deband-iterations 时应该相应减小 deband-range 来补偿。",
-                "把 deband-range 降到 16 左右试试。")
+        return _Conflict(T("去色带迭代多 + 半径大，容易糊细节",
+                           "Many deband iterations plus a large range can blur detail"),
+                T("手册建议：增加 deband-iterations 时应该相应减小 deband-range 来补偿。",
+                  "The manual suggests lowering deband-range to compensate when you raise "
+                  "deband-iterations."),
+                T("把 deband-range 降到 16 左右试试。", "Try lowering deband-range to about 16."))
 
 
 # ---- 色彩管理 ----
@@ -433,10 +459,15 @@ def _rule_icc_profile_vs_target(ctx):
     targets = [k for k in ("target-prim", "target-trc", "target-gamut") if _val(v, k)]
     if icc and targets:
         # keys 是动态的：只标「实际开了哪几个」target-*
-        return _Conflict("icc-profile 与 target-* 同时设置",
-                         "手册：icc-profile 会覆盖 --target-prim、--target-trc 和 --icc-profile-auto。"
-                         "这几个 target-* 不生效，只会让人看配置时误会。",
-                         "用 ICC 校色的话就把 target-prim / target-trc / target-gamut 删掉。",
+        return _Conflict(T("icc-profile 与 target-* 同时设置", "icc-profile and target-* are both set"),
+                         T("手册：icc-profile 会覆盖 --target-prim、--target-trc 和 --icc-profile-auto。"
+                           "这几个 target-* 不生效，只会让人看配置时误会。",
+                           "Manual: icc-profile overrides --target-prim, --target-trc and "
+                           "--icc-profile-auto. These target-* settings have no effect and only make "
+                           "the config misleading."),
+                         T("用 ICC 校色的话就把 target-prim / target-trc / target-gamut 删掉。",
+                           "If you calibrate with an ICC profile, remove target-prim / target-trc / "
+                           "target-gamut."),
                          ["icc-profile"] + targets)
 
 
@@ -445,9 +476,12 @@ def _rule_icc_profile_vs_target(ctx):
 @_kv("icc_auto_vs_profile", "warn", ["icc-profile-auto", "icc-profile"])
 def _rule_icc_auto_vs_profile(ctx):
     if _truthy(ctx["values"], "icc-profile-auto") and ctx["icc"]:
-        return _Conflict("icc-profile-auto 与 icc-profile 同时设置",
-                "手册：icc-profile 覆盖 icc-profile-auto，自动校色不会生效。",
-                "二选一。")
+        return _Conflict(T("icc-profile-auto 与 icc-profile 同时设置",
+                           "icc-profile-auto and icc-profile are both set"),
+                T("手册：icc-profile 覆盖 icc-profile-auto，自动校色不会生效。",
+                  "Manual: icc-profile overrides icc-profile-auto, so automatic calibration won't "
+                  "take effect."),
+                T("二选一。", "Pick one."))
 
 
 # 依据：手册原文。``--tone-mapping`` 的 hable 分支：「If possible, you should also
@@ -456,9 +490,12 @@ def _rule_icc_auto_vs_profile(ctx):
 def _rule_hable_needs_peak(ctx):
     v = ctx["values"]
     if _val(v, "tone-mapping").lower() == "hable" and not _truthy(v, "hdr-compute-peak"):
-        return _Conflict("tone-mapping=hable 建议配合 hdr-compute-peak",
-                "手册在 hable 条目里写着：如果可能的话，你还应该启用 --hdr-compute-peak 以获得最佳效果。",
-                "开 hdr-compute-peak=yes（或 auto）。")
+        return _Conflict(T("tone-mapping=hable 建议配合 hdr-compute-peak",
+                           "tone-mapping=hable works best with hdr-compute-peak"),
+                T("手册在 hable 条目里写着：如果可能的话，你还应该启用 --hdr-compute-peak 以获得最佳效果。",
+                  "The manual's hable entry says: if possible, also enable --hdr-compute-peak for "
+                  "the best results."),
+                T("开 hdr-compute-peak=yes（或 auto）。", "Set hdr-compute-peak=yes (or auto)."))
 
 
 # ---- 渲染器独占项 ----
@@ -473,10 +510,14 @@ def _rule_gpunext_only_with_gpu(ctx):
         return None
     # 正文只列前 6 个（多了会把弹窗撑爆），但**数量报的是全量**，
     # 免得用户以为「就 6 个」。keys 是动态的：vo + 实际命中的那些选项。
-    return _Conflict(f"vo=gpu 下用了 {len(bad)} 个 gpu-next 独占选项",
-                     "手册把这些标注为「--vo=gpu-next 独占」：用 vo=gpu 时它们不生效（"
-                     + "、".join(bad[:6]) + ("…" if len(bad) > 6 else "") + "）。",
-                     "要么把 vo 换成 gpu-next，要么删掉这些项。",
+    shown = T("、", ", ").join(bad[:6]) + ("…" if len(bad) > 6 else "")
+    return _Conflict(T(f"vo=gpu 下用了 {len(bad)} 个 gpu-next 独占选项",
+                       f"vo=gpu with {len(bad)} option{'' if len(bad) == 1 else 's'} that only work with gpu-next"),
+                     T("手册把这些标注为「--vo=gpu-next 独占」：用 vo=gpu 时它们不生效（" + shown + "）。",
+                       "The manual marks these as \"--vo=gpu-next only\": they have no effect with "
+                       "vo=gpu (" + shown + ")."),
+                     T("要么把 vo 换成 gpu-next，要么删掉这些项。",
+                       "Switch vo to gpu-next, or remove these options."),
                      ["vo"] + bad)
 
 
@@ -488,10 +529,14 @@ def _rule_gpu_only_with_gpunext(ctx):
     bad = sorted(k for k in ctx["values"] if k in GPU_ONLY)
     if not bad:
         return None
-    return _Conflict(f"vo=gpu-next 下用了 {len(bad)} 个只有 vo=gpu 支持的选项",
-                     "手册标注这些是「--vo=gpu 独占」：gpu-next 下不生效（"
-                     + "、".join(bad) + "）。",
-                     "删掉，或者临时切回 vo=gpu 用。",
+    shown = T("、", ", ").join(bad)
+    return _Conflict(T(f"vo=gpu-next 下用了 {len(bad)} 个只有 vo=gpu 支持的选项",
+                       f"vo=gpu-next with {len(bad)} option{'' if len(bad) == 1 else 's'} that only work with vo=gpu"),
+                     T("手册标注这些是「--vo=gpu 独占」：gpu-next 下不生效（" + shown + "）。",
+                       "The manual marks these as \"--vo=gpu only\": they have no effect with "
+                       "gpu-next (" + shown + ")."),
+                     T("删掉，或者临时切回 vo=gpu 用。",
+                       "Remove them, or switch back to vo=gpu while you need them."),
                      ["vo"] + bad)
 
 
@@ -504,10 +549,15 @@ def _rule_double_upscale_shaders(ctx):
     fams = ctx["shader_families_present"]
     if len(fams) > 1:
         # keys 故意留空：这里说的是 shader 链，而 shader 在界面上没有对应的「选项行」可标
-        return _Conflict("shader 链里有多个超分家族",
-                "同时挂了 " + "、".join(sorted(fams)) + " —— 它们都在做放大，串起来等于放大两三轮："
-                "细节未必更好，但负载一定翻倍，还容易出振铃。",
-                "选一个家族就够了（通用向 FSRCNNX/RAVU，动画向 Anime4K/ArtCNN）。")
+        names = T("、", ", ").join(sorted(fams))
+        return _Conflict(T("shader 链里有多个超分家族", "The shader chain has more than one upscaler family"),
+                T("同时挂了 " + names + " —— 它们都在做放大，串起来等于放大两三轮："
+                  "细节未必更好，但负载一定翻倍，还容易出振铃。",
+                  "Loaded together: " + names + ". They all upscale, so chaining them upscales two "
+                  "or three times: detail isn't necessarily better, but the load doubles and "
+                  "ringing is more likely."),
+                T("选一个家族就够了（通用向 FSRCNNX/RAVU，动画向 Anime4K/ArtCNN）。",
+                  "One family is enough (general: FSRCNNX/RAVU; anime: Anime4K/ArtCNN)."))
 
 
 # 依据：**设计原则**，与上一条同源（脚本超分 + shader 超分 = 两轮放大）。
@@ -516,10 +566,15 @@ def _rule_double_upscale_shaders(ctx):
 def _rule_vpy_sr_with_shader_sr(ctx):
     fams = ctx["shader_families_present"]
     if _is_shader_superres(ctx["memc_name"]) and fams:
-        return _Conflict("vpy 超分脚本 + shader 超分链同时开着",
-                f"脚本 {ctx['memc_name']} 自己做超分，shader 链里也有超分家族（"
-                + "、".join(sorted(fams)) + "），两轮放大会放大噪点和振铃。",
-                "留一头：要么只用脚本，要么只用 shader。")
+        names = T("、", ", ").join(sorted(fams))
+        return _Conflict(T("vpy 超分脚本 + shader 超分链同时开着",
+                           "A vpy upscaling script and a shader upscaling chain are both on"),
+                T(f"脚本 {ctx['memc_name']} 自己做超分，shader 链里也有超分家族（"
+                  + names + "），两轮放大会放大噪点和振铃。",
+                  f"The script {ctx['memc_name']} upscales by itself, and the shader chain also has "
+                  "upscalers (" + names + "). Two rounds of upscaling amplify noise and ringing."),
+                T("留一头：要么只用脚本，要么只用 shader。",
+                  "Keep one: only the script, or only the shaders."))
 
 
 # 依据：**设计原则**。出处《MPV_Shader搭配说明书.md》§1「最后才做锐化收尾」
@@ -530,10 +585,13 @@ def _rule_sharpen_not_last(ctx):
     if len(shaders) >= 2:
         idx = [i for i, s in enumerate(shaders) if _is_sharpen_shader(s)]
         if idx and idx[0] < len(shaders) - 1:
-            return _Conflict("锐化 shader 不在链尾",
-                    "锐化类 shader（Adaptive_sharpen / CAS / SGEDS）放在中间，后面的 shader 会把它"
-                    "刚锐化出来的边缘再处理一遍，通常不是想要的效果。",
-                    "用 ↑↓ 把锐化挪到链尾。")
+            return _Conflict(T("锐化 shader 不在链尾", "The sharpening shader is not last in the chain"),
+                    T("锐化类 shader（Adaptive_sharpen / CAS / SGEDS）放在中间，后面的 shader 会把它"
+                      "刚锐化出来的边缘再处理一遍，通常不是想要的效果。",
+                      "A sharpening shader (Adaptive_sharpen / CAS / SGEDS) in the middle means the "
+                      "shaders after it process the edges it just sharpened again, which is usually "
+                      "not what you want."),
+                    T("用 ↑↓ 把锐化挪到链尾。", "Use the arrow buttons to move the sharpening shader to the end."))
 
 
 # ---- 缓存 ----
@@ -543,9 +601,10 @@ def _rule_sharpen_not_last(ctx):
 def _rule_cache_off_but_buffer(ctx):
     v = ctx["values"]
     if _is_no(v, "cache") and _val(v, "demuxer-max-bytes"):
-        return _Conflict("cache=no 却设了 demuxer-max-bytes",
-                "缓存关掉之后这个上限没有意义。",
-                "要么把 cache 打开，要么删掉 demuxer-max-bytes。")
+        return _Conflict(T("cache=no 却设了 demuxer-max-bytes", "cache=no but demuxer-max-bytes is set"),
+                T("缓存关掉之后这个上限没有意义。", "With the cache off, this limit means nothing."),
+                T("要么把 cache 打开，要么删掉 demuxer-max-bytes。",
+                  "Turn cache on, or remove demuxer-max-bytes."))
 
 
 # ---- 规则表：顺序 = 报出来的顺序（最终还会按 (level, id) 排一次）----
