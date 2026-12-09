@@ -48,6 +48,23 @@ Every screen that writes `mpv.conf` shares one bottom bar: change count,
 - `core.goals.CONFLICT_FIXES` only covers rules whose fix is unambiguous. Other
   rules show the reason and suggestion without a button.
 
+## Look (simple mode)
+
+The goal-first page is the **simple mode**, styled "cinema": near-black ground,
+one warm amber accent, a display face for headings, pill-shaped buttons. It
+should feel like part of a video player, not a settings form.
+
+- Home: the four goals are the main thing, as wide cards with a small picture of
+  the effect. Check my config, Keyboard shortcuts and All settings are secondary
+  pill buttons under them.
+- Goal page: a before/after picture of the effect on the left, the question and
+  choices on the right. The picture is an illustration, labelled as such; it
+  never pretends to be the user's video. Below ~900 px wide the picture is hidden
+  and the choices take the full width.
+- Headings use `--display` (`"Space Grotesk"` if installed, else Bahnschrift,
+  which ships with Windows 10+). No font files are bundled or fetched.
+- The light theme keeps the same layout with a darker amber for contrast.
+
 ## Conventions
 
 - `body[data-shell="app"]` makes `api.js` install only the Tauri window
