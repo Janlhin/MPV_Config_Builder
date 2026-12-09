@@ -327,11 +327,11 @@ class TableIntegrityTest(unittest.TestCase):
         self.assertEqual(q & p, set(), "QUERY 与 POST 撞了")
 
     def test_route_count_matches_before_refactor(self):
-        """条数守门：GET 4 / QUERY 17 / POST 28 = 49（T14 后加了 /api/scandirs 与
+        """条数守门：GET 4 / QUERY 17 / POST 29 = 50（T14 后加了 /api/scandirs 与
         add/remove；2026-11-09 为第 13 项版本级兼容检测加了 /api/compat；
         2026-11-17 uosc 设置加了 /api/uosc 与 /api/uosc/save；同日统一搜索加
         /api/search、我的分组加 GET/POST /api/tags；2026-12-07 目标优先界面加
-        /api/goals，与 verify.py docs 一致）。
+        /api/goals；2026-12-09 加 /api/pickdir 文件夹对话框，与 verify.py docs 一致）。
 
         ⚠ 这条**抓到过一次真事故**：搬运路由表时用的正则非贪婪匹配 `^}`，
         而表里有两处跨行的 lambda（里面带 `}`），于是从那里开始整段没匹配干净，
@@ -341,10 +341,10 @@ class TableIntegrityTest(unittest.TestCase):
         """
         self.assertEqual(len(api.ROUTES_GET), 4)
         self.assertEqual(len(api.ROUTES_QUERY), 17)
-        self.assertEqual(len(api.ROUTES_POST), 28)
+        self.assertEqual(len(api.ROUTES_POST), 29)
         self.assertEqual(len(api.ROUTES_GET) + len(api.ROUTES_QUERY)
-                         + len(api.ROUTES_POST), 49,
-                         "接口总数变了 —— 与 verify.py docs 报的 49 对不上")
+                         + len(api.ROUTES_POST), 50,
+                         "接口总数变了 —— 与 verify.py docs 报的 50 对不上")
 
     def test_all_paths_are_api_paths(self):
         for tbl in (api.ROUTES_GET, api.ROUTES_QUERY, api.ROUTES_POST):
