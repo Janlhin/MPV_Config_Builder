@@ -91,6 +91,26 @@ changes:
 - No emoji in this page; icons are inline stroke SVG.
 - `app.css` is independent of `style.css`, so the old pages are unaffected.
 
+## Folder picker
+
+The start page (`#/start`) has a **Browse…** button next to the typed path.
+It opens the system folder dialog through `POST /api/pickdir`.
+
+- **Why the backend opens it:** the shell may not add runtime dependencies
+  (AGENTS.md §2), so no `tauri-plugin-dialog` / `rfd`. The Python side must
+  stay stdlib-only, and `tkinter.filedialog.askdirectory` is stdlib. It works
+  the same in the browser (local server) and in the Tauri window (stdio backend).
+- **Why it polls:** the stdio backend answers one request at a time and the
+  shell gives up after 120 s. A dialog that blocks a request would freeze every
+  other call. So the dialog runs on its own thread. `{"start": true}` opens it.
+  Later calls wait up to 0.5 s each and return `{"done": false}` until the user
+  picks or cancels. Then they return `{"done": true, "path": "…"}`, with an
+  empty path on cancel. Only one dialog is open at a time.
+- **If tkinter is missing** (e.g. a Python built without Tk), the route returns
+  `ok: false`. The page shows the reason; the typed path still works.
+- The chosen path goes through the same check as a typed one (`/api/backups`)
+  before it becomes the target.
+
 ## Known gaps
 
-- Folder selection is a typed path; there is no native folder picker yet.
+- None tracked.
