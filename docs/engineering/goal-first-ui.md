@@ -9,8 +9,10 @@ anything, the same sidebar sections repeated across pages, and the generated
 `mpv.conf` text always on screen. The goal-first page asks one question first —
 *what do you want to improve?* — and translates the answer into keys.
 
-It is an additional entry, not a rewrite: the old pages stay reachable from the
-⋯ menu ("Classic interface"), and no write rule changed.
+It is the **default entry**: `/` in the browser and the Tauri window both open
+`app.html`. It is not a rewrite: the old pages stay reachable from the ⋯ menu
+("Classic interface" opens the mode chooser, `index.html`), and no write rule
+changed.
 
 ## Shape
 
@@ -91,8 +93,4 @@ changes:
 
 ## Known gaps
 
-- Checkup rule texts in `core/conflicts.py` exist in Chinese only, so they stay
-  Chinese in the English UI (same as the classic pages).
 - Folder selection is a typed path; there is no native folder picker yet.
-- The goal-first page is not yet the default entry: `index.html` still opens
-  first in the browser and in the Tauri shell.
