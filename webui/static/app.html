@@ -28,11 +28,14 @@
     <a href="hell.html" data-i18n="app.menu.raw">以文本方式编辑 mpv.conf</a>
     <hr>
     <button type="button" data-theme-toggle data-i18n="app.menu.theme">切换深色 / 浅色</button>
+    <button type="button" id="layoutBtn"></button>
     <a href="index.html" data-i18n="app.menu.classic">旧版界面</a>
     <a href="guide.html?doc=thanks" data-i18n="app.menu.about">关于与致谢</a>
   </nav>
 </header>
 
+<!-- 双栏布局（进阶，可选）才显示的侧栏；见 goal-first-ui.md「Advanced layout」 -->
+<nav id="side" class="side" hidden></nav>
 <main id="main" class="app-main" tabindex="-1"></main>
 <footer id="foot" class="app-foot"></footer>
 <aside id="drawer" class="drawer" hidden></aside>
