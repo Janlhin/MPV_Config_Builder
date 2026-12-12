@@ -128,6 +128,14 @@ details.fold > summary { cursor: pointer; padding: 10px 0; font-weight: 600; }
 .ac-item .ac-desc { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ac-item:hover, .ac-item.active { background: var(--panel-2); }
 .ac-item:hover code, .ac-item.active code { color: var(--accent-text); }
+.raw-box.short { min-height: 22vh; }
+.code.tall { max-height: 46vh; }
+.kv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 1px; margin: 12px 0 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--line); }
+.kv-cell { display: flex; flex-direction: column; gap: 4px; padding: 10px 14px; background: var(--panel); }
+.kv-cell b { font-family: var(--display); font-size: 17px; font-weight: 600; }
+.warn-text { color: var(--warn); }
+ul.plain { margin: 8px 0 0; padding-left: 18px; color: var(--muted); line-height: 1.7; }
+label.check { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); }
 .choices.two { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
 
 .choices { display: flex; flex-direction: column; gap: 10px; }

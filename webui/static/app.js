@@ -406,7 +406,7 @@
     };
     return backLink() + '<h1>' + esc(head) + '</h1><p class="lede">' + esc(L('check.sub')) + '</p>' +
       '<div class="choices">' + items.map(card).join('') + '</div>' +
-      '<p class="foot-note">' + esc(L('check.experts')) + ' <a href="analyze.html">' + esc(L('check.expertsLink')) + '</a></p>';
+      '<p class="foot-note">' + esc(L('check.experts')) + ' <a href="#/report">' + esc(L('check.expertsLink')) + '</a></p>';
   }
 
   /* ---- 快捷键 ---- */
