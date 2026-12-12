@@ -145,7 +145,8 @@ No view talks to the backend except through `api.js`, and all text goes through 
 
 ### Order (one stacked PR each)
 
-1. Module split: `APPX` registry and the existing views moved out of `app.js`, no behaviour change.
+1. `APPX` registry in `app.js`, no behaviour change. The existing views stay in
+   `app.js`: moving them is churn without a fix (AGENTS.md: no drive-by unifying).
 2. `#/shaders`.
 3. `#/all` custom layer + profiles + tags, and `#/uosc`.
 4. `#/raw` and `#/report`.
