@@ -65,14 +65,15 @@ def overall_score(scores):
 
 
 def grade_of(overall):
-    """总分 → 中文档位。"""
+    """总分 → 档位（中文分支逐字不变，英文按请求语言）。"""
+    from .i18n import T
     if overall >= 92:
-        return "极限画质"
+        return T("极限画质", "Maximum quality")
     if overall >= 82:
-        return "高画质"
+        return T("高画质", "High quality")
     if overall >= 70:
-        return "均衡"
-    return "轻量"
+        return T("均衡", "Balanced")
+    return T("轻量", "Light")
 
 
 __all__ = ["score_active", "overall_score", "grade_of", "OVERALL_WEIGHTS"]

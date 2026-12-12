@@ -111,6 +111,53 @@ It opens the system folder dialog through `POST /api/pickdir`.
 - The chosen path goes through the same check as a typed one (`/api/backups`)
   before it becomes the target.
 
+## Full rebuild: retiring the old pages
+
+The author asked for the whole interface to move into this app (2026-12-12).
+Every feature of the old pages becomes a view inside `app.html`. The old pages
+stay reachable from **Classic interface** until the new app covers all of
+them; the last step removes them.
+
+| Old page | New view | What it must cover |
+| --- | --- | --- |
+| `basic.html` | goal pages (`#/goal/*`) | already covered: device / content / priority become goals |
+| `advanced.html` | `#/shaders` | presets, combos, my presets (save / load / delete / export / import), shader chain (add, remove, reorder), local shader catalog, scan folders, vpy scripts (frame interpolation / upscaling) |
+| `expert.html` | `#/all` + `#/uosc` + `#/raw` | keys not in the database (`#/all`, saved with the other changes), my groups (tags), uosc settings; the free-text custom layer and `[profile]` sections move to `#/raw`, because the merge writer only writes keys |
+| `hell.html` | `#/raw` | pick a file in the target, edit as text with option autocomplete, save with backup |
+| `analyze.html` | `#/report` | per-item report, conflicts, include chain, profiles, add comments (annotate), tidy duplicate blocks, load a file from disk |
+| `keys.html` | `#/keys` | already covered |
+| `downloads.html` | `#/downloads` | one-click mpv-lazy install, scripts and fonts by category, progress, remove, link check |
+| `guide.html` | `#/guide/<doc>` | render the guide / credits documents |
+| `index.html` | — | mode picker; removed with the others |
+
+### Structure
+
+`app.js` stays the core: state, router, write path (`pending()` → `/api/config/apply`),
+drawer, footer, toast. Each new view is its own file (`app-<view>.js`, loaded
+after `app.js`) and registers through `window.APPX`:
+
+- `APPX.view(name, { render, load, cls, acts, input })` adds a route.
+- `APPX.pending(fn)` adds unsaved changes (values / disable / count) that go
+  through the same save and undo as the goals. Views that write other files
+  (`#/raw`, `#/keys`, `#/uosc`) keep their own save, as the old pages did.
+
+No view talks to the backend except through `api.js`, and all text goes through `I18N.t('app.*')`.
+
+### Order (one stacked PR each)
+
+1. `APPX` registry in `app.js`, no behaviour change. The existing views stay in
+   `app.js`: moving them is churn without a fix (AGENTS.md: no drive-by unifying).
+2. `#/shaders`.
+3. `#/all` unlisted keys + my groups, and `#/uosc`.
+4. `#/raw` and `#/report`.
+5. `#/downloads` and `#/guide`.
+6. Remove the old pages, `state.js`, `style.css` and the `i18n-zh2en.js` entries
+   only they used; `/index.html` redirects to `/`.
+
 ## Known gaps
 
-- None tracked.
+- Old pages are still needed for the features in the table above until step 6.
+- `#/report`: line comments from "Add a comment to every line" come from `core/notes.py`, which is Chinese only,
+  so they are written in Chinese in both languages.
+- `#/report`: a few analyzer issues repeat a checkup rule in other words (e.g. interpolation without `tscale`).
+  The old page showed both as well; merging them would change `core/report.py` output and needs its own change.

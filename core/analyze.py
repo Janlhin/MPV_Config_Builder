@@ -3,6 +3,7 @@ import re
 
 from .schema import COMMON_OPTIONS, PARAMS, SHADER_OPTION_KEYS, db_known_keys, get_param_meta
 from .score import score_active, overall_score, grade_of
+from .i18n import T
 
 SECTION_RE = re.compile(r"^\[(?P<name>[^\]]+)\]\s*$")
 INCLUDE_KEYS = ("include", "include-append")
@@ -126,69 +127,100 @@ def analyze_config_text(text):
     suggestions = []
 
     if not parsed:
-        issues.append("配置为空：只有空白/注释行，没有可用的配置项。")
-        suggestions.append("点击主界面『高质量预设』生成基础配置，或导入一份已有的 mpv.conf。")
+        issues.append(T("配置为空：只有空白/注释行，没有可用的配置项。",
+                         "The config is empty: only blank lines and comments, no options."))
+        suggestions.append(T("点击主界面『高质量预设』生成基础配置，或导入一份已有的 mpv.conf。",
+                              "Start from a goal page or a preset, or load an existing mpv.conf."))
 
     if "vo" not in active:
-        issues.append("未设置 vo（视频输出）：MPV 将使用默认输出；建议显式使用 gpu-next 或 gpu。")
+        issues.append(T("未设置 vo（视频输出）：MPV 将使用默认输出；建议显式使用 gpu-next 或 gpu。",
+                         "vo (video output) is not set: mpv uses its default; consider setting gpu-next or gpu."))
     if "hwdec" not in active:
-        issues.append("未设置 hwdec（硬件解码）：高分辨率/高码率内容可能占用更多 CPU。")
+        issues.append(T("未设置 hwdec（硬件解码）：高分辨率/高码率内容可能占用更多 CPU。",
+                         "hwdec (hardware decoding) is not set: high-resolution or high-bitrate video may use more CPU."))
     if values.get("hwdec", "").lower() == "no":
-        issues.append("hwdec=no 表示完全禁用硬件解码，CPU 压力会明显增大。")
+        issues.append(T("hwdec=no 表示完全禁用硬件解码，CPU 压力会明显增大。",
+                         "hwdec=no turns hardware decoding off completely; CPU load goes up noticeably."))
     if "scale" not in active:
-        suggestions.append("未设置 scale（缩放算法）：可根据画质/负载选择 ewa_lanczossharp、spline36 等。")
+        suggestions.append(T("未设置 scale（缩放算法）：可根据画质/负载选择 ewa_lanczossharp、spline36 等。",
+                              "scale (upscaler) is not set: pick ewa_lanczossharp, spline36 or similar for your quality and load."))
     if values.get("scale", "").lower() == "bilinear":
-        suggestions.append("scale=bilinear 画质偏低，建议至少 spline36 或 ewa_lanczossharp。")
+        suggestions.append(T("scale=bilinear 画质偏低，建议至少 spline36 或 ewa_lanczossharp。",
+                              "scale=bilinear looks soft; consider at least spline36 or ewa_lanczossharp."))
     if "video-sync" not in active:
-        suggestions.append("未设置 video-sync；高刷新率显示可考虑 display-resample。")
+        suggestions.append(T("未设置 video-sync；高刷新率显示可考虑 display-resample。",
+                              "video-sync is not set; on high refresh rate displays consider display-resample."))
     if "interpolation" in active and values.get("interpolation", "").lower() == "yes" and "tscale" not in active:
-        issues.append("interpolation=yes 已启用，但未设置 tscale；建议显式选择时间缩放算法（如 mitchell、catmull_rom）。")
+        issues.append(T("interpolation=yes 已启用，但未设置 tscale；建议显式选择时间缩放算法（如 mitchell、catmull_rom）。",
+                         "interpolation=yes is on but tscale is not set; consider choosing one (e.g. mitchell, catmull_rom)."))
     if values.get("sub-ass-override", "").lower() == "yes":
-        suggestions.append("sub-ass-override=yes 会覆盖原始字幕样式；如需保留原设计建议 no 或 strip。")
+        suggestions.append(T("sub-ass-override=yes 会覆盖原始字幕样式；如需保留原设计建议 no 或 strip。",
+                              "sub-ass-override=yes overrides the original subtitle styling; use no or strip to keep it."))
     if "cache" not in active:
-        suggestions.append("本地播放可不设 cache；网络流/慢速存储场景建议启用。")
+        suggestions.append(T("本地播放可不设 cache；网络流/慢速存储场景建议启用。",
+                              "cache isn't needed for local files; turn it on for network streams or slow storage."))
     if "deband" not in active:
-        suggestions.append("未启用 deband；渐变区域可能出现色带，可按需开启。")
+        suggestions.append(T("未启用 deband；渐变区域可能出现色带，可按需开启。",
+                              "deband is off; gradients may show banding. Turn it on if you see it."))
 
     if duplicates:
-        dup_text = "、".join(f"{k}(第{first}与{second}行)" for k, first, second in duplicates[:6])
-        issues.append(f"发现 {len(duplicates)} 处重复配置项：{dup_text}；MPV 通常以后出现的值为准。")
+        dup_text = T("、".join(f"{k}(第{first}与{second}行)" for k, first, second in duplicates[:6]),
+                     ", ".join(f"{k} (lines {first} and {second})" for k, first, second in duplicates[:6]))
+        issues.append(T(f"发现 {len(duplicates)} 处重复配置项：{dup_text}；MPV 通常以后出现的值为准。",
+                        f"{len(duplicates)} duplicate option(s): {dup_text}; mpv uses the later one."))
     if unknown:
-        unk_text = "、".join(k for k, v, no in unknown[:8])
-        issues.append(f"发现 {len(unknown)} 个未识别的选项：{unk_text}；"
-                      f"请确认拼写，或是否属于脚本/扩展选项。")
+        unk_text = T("、", ", ").join(k for k, v, no in unknown[:8])
+        issues.append(T(f"发现 {len(unknown)} 个未识别的选项：{unk_text}；"
+                        f"请确认拼写，或是否属于脚本/扩展选项。",
+                        f"{len(unknown)} unknown option(s): {unk_text}; check the spelling, "
+                        f"or whether they belong to a script."))
     if blanks:
-        bl_text = "、".join(k for k, no in blanks[:8])
-        suggestions.append(
+        bl_text = T("、", ", ").join(k for k, no in blanks[:8])
+        suggestions.append(T(
             f"{len(blanks)} 行只写了选项名、没填值（{bl_text}"
             f"{'…' if len(blanks) > 8 else ''}）：mpv 读不到空值，本工具也不会把它们写进配置。"
-            f"这些行留空对播放没有任何影响 —— 要么填上值，要么删掉。")
+            f"这些行留空对播放没有任何影响 —— 要么填上值，要么删掉。",
+            f"{len(blanks)} line(s) have an option name but no value ({bl_text}"
+            f"{'…' if len(blanks) > 8 else ''}): mpv ignores them and this tool won't write them. "
+            f"Fill in a value or delete them."))
     if shaders:
-        suggestions.append(f"检测到 {len(shaders)} 条 Shader 配置；Windows 路径含盘符时请确认列表分隔符解析正确。")
+        suggestions.append(T(f"检测到 {len(shaders)} 条 Shader 配置；Windows 路径含盘符时请确认列表分隔符解析正确。",
+                              f"{len(shaders)} shader(s) found; with Windows drive letters in paths, check the list separator."))
     if unlisted:
-        suggestions.append(f"{len(unlisted)} 个标准 mpv 选项本工具还没做界面（数据来自全量选项库），"
-                           f"它们会原样保留在文件里。")
+        suggestions.append(T(f"{len(unlisted)} 个标准 mpv 选项本工具还没做界面（数据来自全量选项库），"
+                             f"它们会原样保留在文件里。",
+                             f"{len(unlisted)} standard mpv option(s) have no control in this tool yet; "
+                             f"they stay in the file as they are."))
 
     if load >= 85:
-        issues.append("GPU 负载等级较高，强烈建议实测 render time / dropped frames。")
+        issues.append(T("GPU 负载等级较高，强烈建议实测 render time / dropped frames。",
+                         "GPU load is high; measure render time and dropped frames."))
     elif load >= 65:
-        suggestions.append("GPU 负载中等偏高，中高端显卡更稳。")
+        suggestions.append(T("GPU 负载中等偏高，中高端显卡更稳。",
+                              "GPU load is medium-high; mid- to high-end graphics cards handle it better."))
     else:
-        suggestions.append("GPU 负载较轻量，日常播放较稳。")
+        suggestions.append(T("GPU 负载较轻量，日常播放较稳。",
+                              "GPU load is light; everyday playback should be steady."))
 
     if active:
         if overall >= 92:
-            suggestions.append("配置较接近极限画质组合，务必以实测性能为准。")
+            suggestions.append(T("配置较接近极限画质组合，务必以实测性能为准。",
+                                  "This is close to a maximum-quality setup; check real performance."))
         elif overall >= 82:
-            suggestions.append("画质组合较好，可按需微调。")
+            suggestions.append(T("画质组合较好，可按需微调。",
+                                  "Good quality combination; fine-tune as needed."))
         elif overall >= 70:
-            suggestions.append("配置整体均衡，可进一步优化画质或负载。")
+            suggestions.append(T("配置整体均衡，可进一步优化画质或负载。",
+                                  "Balanced overall; you can push quality or reduce load further."))
         else:
-            suggestions.append("配置偏轻量，可考虑补充缩放、硬件解码等关键项。")
+            suggestions.append(T("配置偏轻量，可考虑补充缩放、硬件解码等关键项。",
+                                  "A light setup; consider adding key options like scaling and hardware decoding."))
     else:
-        suggestions.append("未识别到构建器支持的参数；可点击『导入到构建器』后使用预设。")
+        suggestions.append(T("未识别到构建器支持的参数；可点击『导入到构建器』后使用预设。",
+                              "No options this tool knows were found; start from a goal page or a preset."))
 
-    suggestions.append("评分是启发式指标，不代表实际 FPS 或 Render Time；最终应以 MPV stats、GPU Render Time、dropped frames 实测为准。")
+    suggestions.append(T("评分是启发式指标，不代表实际 FPS 或 Render Time；最终应以 MPV stats、GPU Render Time、dropped frames 实测为准。",
+                          "Scores are estimates, not real FPS or render time; check mpv's stats, GPU render time and dropped frames."))
 
     dup_groups = [{"key": next((k for k, f, s in duplicates if k.lower() == lk), lk),
                    "lines": nos, "count": len(nos)}
