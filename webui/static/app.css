@@ -104,6 +104,7 @@ h1 { margin: 6px 0 0; font-family: var(--display); font-size: 34px; font-weight:
 .seg button { height: 34px; padding: 0 16px; border: 1px solid var(--line); border-radius: 17px; background: transparent; color: var(--text-2); cursor: pointer; font-weight: 500; font-size: 13px; }
 .seg button[aria-pressed="true"] { border-color: var(--text); background: var(--text); color: var(--bg); font-weight: 600; }
 .row-label { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; color: var(--text-2); }
+.row-label .btn { flex: none; white-space: nowrap; }
 
 .choices { display: flex; flex-direction: column; gap: 10px; }
 .choice { display: flex; align-items: center; gap: 16px; padding: 16px 18px; text-align: left; width: 100%;

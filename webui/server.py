@@ -1403,6 +1403,65 @@ def api_scandirs_remove(body):
     return {"ok": save_settings(st), "dirs": dirs}
 
 
+# ---- 系统文件夹对话框（目标优先页的「浏览…」，设计见 docs/engineering/goal-first-ui.md）----
+# 对话框跑在自己的线程里：stdio 后端一次只答一个请求、外壳 120 s 超时，
+# 对话框要是堵住请求，别的调用全卡死。前端 start 一次，之后每 0.5 s 来取结果。
+_PICK = {"thread": None, "path": None, "error": None}
+_PICK_LOCK = threading.Lock()
+_PICK_DONE = threading.Event()
+
+
+def _ask_directory(initial, title):
+    """弹系统文件夹对话框，返回所选目录；取消返回 ""。tkinter 是标准库，不算新依赖。"""
+    import tkinter
+    from tkinter import filedialog
+    root = tkinter.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)    # 外壳窗口在前时，对话框别被压在后面
+    try:
+        return filedialog.askdirectory(parent=root, initialdir=initial or None,
+                                       mustexist=True, title=title) or ""
+    finally:
+        root.destroy()
+
+
+def api_pickdir(body):
+    """start=true 打开对话框（已开着就不重开）；之后每次最多等 0.5 s，done=false 表示还没选完。"""
+    with _PICK_LOCK:
+        t = _PICK["thread"]
+        if body.get("start") and not (t and t.is_alive()):
+            # 语言挂在 threading.local 上，标题要在请求线程里取好
+            title = T("选择 mpv 配置目录", "Choose the mpv config folder")
+            initial = str(body.get("initial") or "").strip().strip('"')
+            initial = initial if initial and Path(initial).is_dir() else ""
+            _PICK.update(path=None, error=None)
+            _PICK_DONE.clear()
+
+            def work():
+                try:
+                    p = _ask_directory(initial, title)
+                    _PICK["path"] = str(Path(p)) if p else ""
+                except Exception as e:      # 没装 Tk、没有桌面会话……
+                    _PICK["error"] = f"{type(e).__name__}: {e}"
+                finally:
+                    _PICK_DONE.set()
+
+            t = threading.Thread(target=work, daemon=True)
+            _PICK["thread"] = t
+            t.start()
+        elif t is None:
+            return {"ok": False, "detail": T("没有打开的文件夹对话框。", "No folder dialog is open.")}
+    _PICK_DONE.wait(0.5)
+    with _PICK_LOCK:
+        if not _PICK_DONE.is_set():
+            return {"ok": True, "done": False}
+        _PICK["thread"] = None
+        if _PICK["error"]:
+            return {"ok": False, "detail": T("系统文件夹对话框用不了：", "The system folder dialog is unavailable: ")
+                    + _PICK["error"]}
+        return {"ok": True, "done": True, "path": _PICK["path"]}
+
+
 def api_backups(params):
     """列出目标目录里的 .bak-时间戳 备份，供版本 / 回滚页面用。"""
     target = _resolve_target({"target": params.get("target", "")})
@@ -1559,7 +1618,8 @@ class Handler(BaseHTTPRequestHandler):
                 api.Request(path=path, method="GET", query=query)))
 
         if path == "/":
-            path = "/index.html"
+            # 默认入口是目标优先界面；老的模式选择页仍在 /index.html（docs/engineering/goal-first-ui.md）
+            path = "/app.html"
         target = (STATIC / path.lstrip("/")).resolve()
         # 用真正的路径包含判断，不用字符串前缀（/a/static_evil 会骗过 /a/static 的前缀检查）
         if not _inside(target, [STATIC]) or not target.is_file():

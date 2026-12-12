@@ -10,7 +10,7 @@ stdio 直接接后端，不开端口）就只能重写。
 现在把它提成一个**纯函数** `dispatch(req) -> Response`：
 
     ┌──────────────────────────┐
-    │  dispatch(Request)        │────▶ server.api_*（49 个纯函数）
+    │  dispatch(Request)        │────▶ server.api_*（50 个纯函数）
     └──────────────────────────┘
         ▲                  ▲
     HTTP 适配器         未来的 stdio 适配器
@@ -21,7 +21,7 @@ stdio 直接接后端，不开端口）就只能重写。
 
 ## ⚠ 路由表为什么存"属性名"而不是函数对象
 
-`api_*` 这 49 个函数目前还在 `server.py` 里。如果这里在**导入期**写
+`api_*` 这 50 个函数目前还在 `server.py` 里。如果这里在**导入期**写
 `from .server import api_status`，就会形成 `server → api → server` 的**循环导入**。
 
 所以表里存的是**字符串**（`"api_status"`），`dispatch` 在**调用时**通过
@@ -132,6 +132,8 @@ ROUTES_POST = {
     "/api/scandirs/add": "api_scandirs_add",
     "/api/scandirs/remove": "api_scandirs_remove",
     "/api/presets/export": "api_presets_export",
+    # 目标优先页的「浏览…」：系统文件夹对话框，轮询取结果（docs/engineering/goal-first-ui.md）
+    "/api/pickdir": "api_pickdir",
 }
 
 
