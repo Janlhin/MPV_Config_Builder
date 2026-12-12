@@ -53,7 +53,8 @@ code, .mono { font-family: var(--mono); font-size: 13px; }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 6px 4px; }
 
 /* 主区 */
-.app-main { flex: 1; min-height: 0; overflow: auto; display: flex; justify-content: center; outline: none; }
+/* align-items: flex-start：页面按内容长高、由 .app-main 滚动；拉伸会把长列表压扁 */
+.app-main { flex: 1; min-height: 0; overflow: auto; display: flex; justify-content: center; align-items: flex-start; outline: none; }
 .page { width: min(880px, calc(100% - 48px)); padding: 48px 0 40px; display: flex; flex-direction: column; gap: 8px; }
 .page.narrow { width: min(720px, calc(100% - 48px)); padding-top: 28px; }
 .page.wide { width: min(960px, calc(100% - 48px)); padding-top: 28px; }
