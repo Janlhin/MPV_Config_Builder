@@ -26,12 +26,38 @@
     power: '<rect x="2" y="7" width="18" height="10" rx="2"/><path d="M22 11v2M6 10v4M10 10v4"/>',
     check: '<path d="M9 12l2 2 4-4"/><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/>',
     keys: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+    all: '<path d="M4 7h16M4 12h16M4 17h10"/>',
     back: '<path d="M15 6l-6 6 6 6"/>',
     ok: '<path d="M5 12l5 5 9-10"/>'
   };
   const svg = (name, size, extra) => '<svg width="' + (size || 26) + '" height="' + (size || 26) +
     '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + (extra || 1.8) +
     '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICON[name] + '</svg>';
+  // 效果示意图（不是用户的视频）：卡片小图 260×128、目标页大图 500×440，左「之前」右「之后」。
+  // 颜色只用 app.css 里的 .s-* / .f-* 类，跟着深浅主题走。
+  const ART = {
+    sharp: ['<path class="s-dim" stroke-width="5" d="M30 98V86h12V74h12V62h12V50h12V38h12V26h12"/><path class="s-acc" stroke-width="2" d="M130 18v92"/>' +
+      '<path class="s-lit" stroke-width="5" stroke-linecap="round" d="M160 98l72-72"/>',
+      '<path class="s-dim" stroke-width="10" d="M40 360v-24h24v-24h24v-24h24v-24h24v-24h24v-24h24v-24h24v-24h24"/>' +
+      '<path class="s-lit" stroke-width="10" stroke-linecap="round" d="M276 360l184-192"/>'],
+    smooth: ['<circle class="f-lit" cx="70" cy="64" r="16" opacity=".2"/><circle class="f-lit" cx="108" cy="64" r="16" opacity=".35"/>' +
+      '<circle class="f-lit" cx="146" cy="64" r="16" opacity=".6"/><circle class="f-lit" cx="184" cy="64" r="16"/>',
+      '<circle class="f-dim" cx="60" cy="220" r="18"/><circle class="f-dim" cx="140" cy="220" r="18"/><circle class="f-dim" cx="220" cy="220" r="18"/>' +
+      [.12, .2, .3, .42, .56, .75, 1].map((o, i) => '<circle class="f-lit" cx="' + (280 + i * 30) + '" cy="220" r="18" opacity="' + o + '"/>').join('')],
+    subs: ['<rect class="f-pane" x="40" y="20" width="180" height="46" rx="6"/><rect class="f-lit" x="56" y="78" width="148" height="12" rx="6"/>' +
+      '<rect class="f-lit" x="80" y="98" width="100" height="12" rx="6"/>',
+      '<rect class="s-dim" stroke-width="3" x="30" y="90" width="200" height="270" rx="10"/><rect class="s-dim" stroke-width="3" x="270" y="90" width="200" height="270" rx="10"/>' +
+      '<rect class="f-dim" x="80" y="300" width="100" height="8" rx="4"/><rect class="f-dim" x="95" y="316" width="70" height="8" rx="4"/>' +
+      '<rect class="f-lit" x="290" y="282" width="160" height="20" rx="10"/><rect class="f-lit" x="315" y="312" width="110" height="20" rx="10"/>'],
+    power: ['<rect class="s-lit" stroke-width="4" x="76" y="40" width="100" height="48" rx="8"/><rect class="f-lit" x="180" y="56" width="8" height="16" rx="2"/>' +
+      '<rect class="f-acc" x="86" y="50" width="34" height="28" rx="3"/>',
+      '<rect class="s-dim" stroke-width="6" x="40" y="180" width="160" height="80" rx="12"/><rect class="f-dim" x="204" y="206" width="10" height="28" rx="3"/>' +
+      '<rect class="f-dim" x="54" y="194" width="40" height="52" rx="4"/>' +
+      '<rect class="s-lit" stroke-width="6" x="280" y="180" width="160" height="80" rx="12"/><rect class="f-lit" x="444" y="206" width="10" height="28" rx="3"/>' +
+      '<rect class="f-acc" x="294" y="194" width="118" height="52" rx="4"/>']
+  };
+  const art = (id, big) => !ART[id] ? '' : '<svg viewBox="0 0 ' + (big ? '500 440' : '260 128') + '" fill="none" aria-hidden="true">' +
+    ART[id][big ? 1 : 0] + (big ? '<path class="s-acc" stroke-width="3" d="M250 40v360"/>' : '') + '</svg>';
 
   /* ------------------------------------------------------------- 状态 */
   const S = {
@@ -145,8 +171,8 @@
   function render(fresh) {
     const views = { start: viewStart, home: viewHome, goal: viewGoal, all: viewAll, check: viewCheck, keys: viewKeys, backups: viewBackups };
     const main = $('main');
-    main.innerHTML = '<div class="' + ((views[S.view] && S.view !== 'home' && S.view !== 'start') ? 'page narrow' : 'page') +
-      (S.view === 'all' ? ' wide' : '') + (fresh ? ' page-in' : '') + '">' + (views[S.view] || viewHome)() + '</div>';
+    const cls = { start: 'page', home: 'page home', goal: 'page goal', all: 'page narrow wide' }[S.view] || (views[S.view] ? 'page narrow' : 'page home');
+    main.innerHTML = '<div class="' + cls + (fresh ? ' page-in' : '') + '">' + (views[S.view] || viewHome)() + '</div>';
     if (fresh) main.scrollTop = 0;
     renderFoot();
     renderTop();
@@ -162,18 +188,21 @@
 
   const backLink = () => '<a class="back" href="#/home">' + svg('back', 18, 2) + esc(L('allGoals')) + '</a>';
 
+  const picked = (g) => { const o = g.options.find((x) => x.id === S.sel[g.id]); return o && o.id !== 'leave' ? o : null; };
+
+  // 主页：四个目标是主角（带效果小图的大卡片）；体检 / 快捷键 / 全部设置退成下面一排次要按钮
   function viewHome() {
-    const tile = (g) => {
-      const o = g.options.find((x) => x.id === S.sel[g.id]);
-      const badge = o && o.id !== 'leave' ? '<span class="badge">' + esc(o.label) + '</span>' : '';
-      return '<a class="tile" href="#/goal/' + g.id + '">' + svg(g.id) + '<b>' + esc(g.title) + '</b><span>' + esc(g.tile) + '</span>' + badge + '</a>';
+    const card = (g) => {
+      const o = picked(g);
+      return '<a class="gcard' + (o ? ' on' : '') + '" href="#/goal/' + g.id + '"><span class="art">' + art(g.id) +
+        (o ? '<span class="badge">' + esc(o.label) + '</span>' : '') + '</span><span class="body"><b>' + esc(g.title) + '</b><span>' + esc(g.tile) + '</span></span></a>';
     };
+    const nFix = Object.keys(S.fixed).length;
+    const tool = (href, icon, label, extra) => '<a class="pill" href="' + href + '">' + svg(icon, 18) + esc(label) + (extra || '') + '</a>';
     return '<h1>' + esc(L('home.h1')) + '</h1><p class="lede">' + esc(L('home.sub')) + '</p>' +
-      '<div class="tiles">' + S.goals.map(tile).join('') +
-      '<a class="tile quiet" href="#/check">' + svg('check') + '<b>' + esc(L('check.tile')) + '</b><span>' + esc(L('check.tileSub')) + '</span>' +
-        (Object.keys(S.fixed).length ? '<span class="badge">' + esc(Ln('check.badge', Object.keys(S.fixed).length)) + '</span>' : '') + '</a>' +
-      '<a class="tile quiet" href="#/keys">' + svg('keys') + '<b>' + esc(L('keys.tile')) + '</b><span>' + esc(L('keys.tileSub')) + '</span></a>' +
-      '</div><p class="foot-note">' + esc(L('home.browse')) + ' <a href="#/all">' + esc(L('home.browseLink')) + '</a></p>';
+      '<div class="goals">' + S.goals.map(card).join('') + '</div><div class="tools">' +
+      tool('#/check', 'check', L('check.tile'), nFix ? '<span class="badge">' + esc(Ln('check.badge', nFix)) + '</span>' : '') +
+      tool('#/keys', 'keys', L('keys.tile')) + tool('#/all', 'all', L('all.h1')) + '</div>';
   }
 
   function viewGoal() {
@@ -189,9 +218,12 @@
       (o.available ? '' : ' disabled') + '><span class="dot"></span><span class="txt"><b>' + esc(o.label) +
       (now === o.id ? '<span class="now">' + esc(L('goal.inUse')) + '</span>' : '') + '</b><span>' + esc(o.desc) + '</span>' +
       (o.note ? '<span class="note">' + esc(o.note) + '</span>' : '') + '</span><span class="cost' + (o.heavy ? ' heavy' : '') + '">' + esc(o.cost) + '</span></button>';
-    return backLink() + '<h1>' + esc(g.title) + '</h1><p class="lede">' + esc(g.sub) + '</p>' + content +
+    const o = picked(g);
+    return '<div class="goal-wrap"><figure class="art-big"><div class="art">' + art(g.id, true) +
+      (o ? '<span class="badge">' + esc(o.label) + '</span>' : '') + '</div><figcaption>' + esc(L('goal.art')) + '</figcaption></figure>' +
+      '<div class="goal-side">' + backLink() + '<h1>' + esc(g.title) + '</h1><p class="lede">' + esc(g.sub) + '</p>' + content +
       '<div class="choices">' + g.options.map(choice).join('') + '</div>' +
-      '<p class="foot-note">' + esc(L('goal.finer')) + ' <a href="#/all">' + esc(L('goal.allLink')) + '</a></p>';
+      '<p class="foot-note">' + esc(L('goal.finer')) + ' <a href="#/all">' + esc(L('goal.allLink')) + '</a></p></div></div>';
   }
 
   /* ---- 全部设置：后端 813 项选项库，按需分页搜索 ---- */
