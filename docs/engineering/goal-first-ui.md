@@ -153,12 +153,20 @@ No view talks to the backend except through `api.js`, and all text goes through 
 3. `#/all` unlisted keys + my groups, and `#/uosc`.
 4. `#/raw` and `#/report`.
 5. `#/downloads` and `#/guide`.
-6. Remove the old pages, `state.js`, `style.css` and the `i18n-zh2en.js` entries
-   only they used; `/index.html` redirects to `/`.
+6. Soft retire (decided 2026-12-12): the old pages stay on disk but nothing in the new app
+   links to them any more ("Classic interface" is gone from the menu), and every old page
+   shows a notice that it is retired, with a link to the new app (`initRetiredNotice()` in
+   `api.js`, one place for all nine pages). `/index.html` is **not** redirected yet: the
+   `verify.py` browser checks (i18n, status bar, context menu, hotkeys, motion, stdio, Tauri)
+   load it directly.
+7. Later, after the new views have been in use for a while: delete the old pages, `state.js`,
+   `style.css` and the `i18n-zh2en.js` entries only they used, and move the ~130 tests and
+   ~10 `verify.py` checks that drive them onto `app.html`. That is a grey-list deletion
+   (AGENTS.md: more than 5 files), so it is proposed first.
 
 ## Known gaps
 
-- Old pages are still needed for the features in the table above until step 6.
+- Old pages are retired but still on disk until step 7; they are only reachable by typing their URL.
 - `#/report`: line comments from "Add a comment to every line" come from `core/notes.py`, which is Chinese only,
   so they are written in Chinese in both languages.
 - `#/report`: a few analyzer issues repeat a checkup rule in other words (e.g. interpolation without `tscale`).
