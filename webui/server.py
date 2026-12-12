@@ -1480,6 +1480,15 @@ def api_analyze(body):
             "issues": issues, "conflicts": conflicts}
 
 
+def api_goals(params):
+    """目标优先界面：每个目标的选项与要写的键（shader / 补帧脚本按本机文件解析）。"""
+    from core.goals import CONFLICT_FIXES, goal_catalog
+    target = _resolve_target({"target": params.get("target", "")})
+    return {"ok": True, "target": str(target) if target else "",
+            "goals": goal_catalog(target, params.get("content", "anime")),
+            "fixes": CONFLICT_FIXES}
+
+
 
 
 # ---------------------------------------------------------------- HTTP 层

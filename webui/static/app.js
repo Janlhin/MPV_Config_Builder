@@ -1,0 +1,602 @@
+/* 目标优先界面（app.html）。
+ * ============================================================================
+ * 用户先说「想改善什么」，这里再换算成要写的键。写盘一律走后端已有的路径：
+ *   /api/config/apply（merge：只改动到的行、先备份、按原编码写回）
+ *   /api/restore（撤销 = 用刚才那份备份覆盖回去）
+ * 所以本文件只管「怎么问、怎么显示」，不碰写文件的规矩。设计说明：
+ * docs/engineering/goal-first-ui.md
+ *
+ * 路由用 location.hash（#/home、#/goal/sharp、#/all、#/check、#/keys、#/backups、#/start），
+ * 浏览器后退键可用；一个页面、不整页刷新 —— 切屏不再重新载入全部脚本与数据。
+ * 文案一律 L('键') → I18N.t('app.键')，两种语言都在 i18n.js。
+ */
+(function () {
+  'use strict';
+
+  const L = (k, v) => (window.I18N ? I18N.t('app.' + k, v) : k);
+  // 英文要分单复数：n 为 1 时取「键1」，中文两条写成一样
+  const Ln = (k, n) => L(n === 1 ? k + '1' : k, { n: n });
+  const $ = (id) => document.getElementById(id);
+  // 选项库的分组名是中文原名（后端数据），英文在 i18n.js 的 app.grp.*；没收录就原样显示
+  const grp = (g) => { const s = L('grp.' + g); return s === 'app.grp.' + g ? g : s; };
+  const ICON = {
+    sharp: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    smooth: '<path d="M3 12h4M3 7h8M3 17h8"/><path d="M14 6l6 6-6 6"/>',
+    subs: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 15h4M13 15h4M7 11h10"/>',
+    power: '<rect x="2" y="7" width="18" height="10" rx="2"/><path d="M22 11v2M6 10v4M10 10v4"/>',
+    check: '<path d="M9 12l2 2 4-4"/><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/>',
+    keys: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+    back: '<path d="M15 6l-6 6 6 6"/>',
+    ok: '<path d="M5 12l5 5 9-10"/>'
+  };
+  const svg = (name, size, extra) => '<svg width="' + (size || 26) + '" height="' + (size || 26) +
+    '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + (extra || 1.8) +
+    '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICON[name] + '</svg>';
+
+  /* ------------------------------------------------------------- 状态 */
+  const S = {
+    view: 'home', arg: '',
+    target: '', status: null,
+    conf: { values: {}, raw: '' },          // 当前 mpv.conf（读出来的）
+    goals: [], fixes: {}, content: 'anime',
+    sel: {},                                 // 目标 id → 选项 id
+    custom: {},                              // 「全部设置」里改的键
+    fixed: {},                               // 体检里点了「修复」的规则 id
+    lastBackup: null,
+    all: { q: '', group: '', items: [], groups: [], total: 0, timer: null },
+    check: null,
+    keys: null, keyEdits: {}, capture: null, clash: null,
+    backups: null, openBk: null, confirmBk: null, bkText: {},
+    candidates: [], pick: ''
+  };
+
+  const store = {
+    get() { try { return JSON.parse(localStorage.getItem('mpvcb') || '{}'); } catch (e) { return {}; } },
+    set(patch) { try { localStorage.setItem('mpvcb', JSON.stringify(Object.assign(store.get(), patch))); } catch (e) { /* 隐私模式 */ } }
+  };
+  const sep = (p) => (p.indexOf('\\') >= 0 ? '\\' : '/');
+  const confPath = () => S.target.replace(/[\\/]+$/, '') + sep(S.target) + 'mpv.conf';
+  const unq = (v) => String(v == null ? '' : v).trim().replace(/^"(.*)"$/, '$1');
+
+  /* ------------------------------------------------------------- 待保存的改动 */
+  function pending() {
+    const values = {}, disable = new Set();
+    let count = 0;
+    S.goals.forEach((g) => {
+      const o = g.options.find((x) => x.id === S.sel[g.id]);
+      if (!o || o.id === 'leave' || !o.available) return;
+      count++;
+      Object.assign(values, o.values);
+      o.disable.forEach((k) => disable.add(k));
+    });
+    Object.keys(S.fixed).forEach((id) => {
+      const f = S.fixes[id];
+      if (!f) return;
+      count++;
+      Object.assign(values, f.values);
+      f.disable.forEach((k) => disable.add(k));
+    });
+    Object.keys(S.custom).forEach((k) => { count++; values[k] = S.custom[k]; });
+    Object.keys(values).forEach((k) => disable.delete(k));
+    return { values, disable: Array.from(disable), count };
+  }
+
+  function payload(p) {
+    return { target: S.target, write_mode: 'merge', source: confPath(),
+      state: { values: p.values, disable: p.disable } };
+  }
+
+  /** 选项的每个键是否都已是这个值。glsl-shaders 由 loader 单独放在 conf.shaders 里。 */
+  function matches(o) {
+    const keys = Object.keys(o.values);
+    if (!keys.length) return false;
+    return keys.every((k) => {
+      if (k === 'glsl-shaders') {
+        const want = unq(o.values[k]).split(/[;,]/).filter(Boolean).join(';').toLowerCase();
+        return want === (S.conf.shaders || []).join(';').toLowerCase();
+      }
+      return unq(S.conf.values[k]) === unq(o.values[k]);
+    });
+  }
+
+  /** 当前在用的选项：全部键都对上的里面取键最多的那个（「轻度」是「均衡」的子集）。 */
+  function inUseId(g) {
+    let best = null;
+    g.options.forEach((o) => {
+      if (matches(o) && (!best || Object.keys(o.values).length > Object.keys(best.values).length)) best = o;
+    });
+    return best ? best.id : '';
+  }
+
+  /* ------------------------------------------------------------- 数据载入 */
+  async function loadConf() {
+    if (!S.target) return;
+    const r = await API.configLoad(confPath());
+    S.conf = r && r.ok ? r : { values: {}, raw: '' };
+  }
+
+  async function loadGoals() {
+    const r = await API.goals(S.target, S.content);
+    if (r && r.ok) { S.goals = r.goals; S.fixes = r.fixes || {}; }
+  }
+
+  async function setTarget(path) {
+    S.target = path;
+    store.set({ target: path });
+    S.sel = {}; S.custom = {}; S.fixed = {}; S.keys = null; S.backups = null; S.check = null;
+    await Promise.all([loadConf(), loadGoals()]);
+  }
+
+  /* ------------------------------------------------------------- 路由 */
+  async function route() {
+    const h = (location.hash || '#/home').replace(/^#\/?/, '').split('/');
+    S.view = h[0] || 'home';
+    S.arg = decodeURIComponent(h[1] || '');
+    closeMenu(); closeDrawer();
+    if (!S.target && S.view !== 'start') { location.hash = '#/start'; return; }
+    if (S.view === 'all' && !S.all.items.length) await loadAll();
+    if (S.view === 'check') await loadCheck();
+    if (S.view === 'keys' && !S.keys) await loadKeys();
+    if (S.view === 'backups') await loadBackups();
+    render(true);
+  }
+
+  /* ------------------------------------------------------------- 渲染 */
+  function render(fresh) {
+    const views = { start: viewStart, home: viewHome, goal: viewGoal, all: viewAll, check: viewCheck, keys: viewKeys, backups: viewBackups };
+    const main = $('main');
+    main.innerHTML = '<div class="' + ((views[S.view] && S.view !== 'home' && S.view !== 'start') ? 'page narrow' : 'page') +
+      (S.view === 'all' ? ' wide' : '') + (fresh ? ' page-in' : '') + '">' + (views[S.view] || viewHome)() + '</div>';
+    if (fresh) main.scrollTop = 0;
+    renderFoot();
+    renderTop();
+  }
+
+  function renderTop() {
+    const pill = $('targetPill');
+    pill.hidden = !S.target || S.view === 'start';
+    $('targetPath').textContent = S.target ? confPath() : '';
+    $('targetPath').title = S.target;
+    $('langBtn').textContent = I18N.lang() === 'en' ? '中文' : 'English';
+  }
+
+  const backLink = () => '<a class="back" href="#/home">' + svg('back', 18, 2) + esc(L('allGoals')) + '</a>';
+
+  function viewHome() {
+    const tile = (g) => {
+      const o = g.options.find((x) => x.id === S.sel[g.id]);
+      const badge = o && o.id !== 'leave' ? '<span class="badge">' + esc(o.label) + '</span>' : '';
+      return '<a class="tile" href="#/goal/' + g.id + '">' + svg(g.id) + '<b>' + esc(g.title) + '</b><span>' + esc(g.tile) + '</span>' + badge + '</a>';
+    };
+    return '<h1>' + esc(L('home.h1')) + '</h1><p class="lede">' + esc(L('home.sub')) + '</p>' +
+      '<div class="tiles">' + S.goals.map(tile).join('') +
+      '<a class="tile quiet" href="#/check">' + svg('check') + '<b>' + esc(L('check.tile')) + '</b><span>' + esc(L('check.tileSub')) + '</span>' +
+        (Object.keys(S.fixed).length ? '<span class="badge">' + esc(Ln('check.badge', Object.keys(S.fixed).length)) + '</span>' : '') + '</a>' +
+      '<a class="tile quiet" href="#/keys">' + svg('keys') + '<b>' + esc(L('keys.tile')) + '</b><span>' + esc(L('keys.tileSub')) + '</span></a>' +
+      '</div><p class="foot-note">' + esc(L('home.browse')) + ' <a href="#/all">' + esc(L('home.browseLink')) + '</a></p>';
+  }
+
+  function viewGoal() {
+    const g = S.goals.find((x) => x.id === S.arg);
+    if (!g) return backLink() + '<p class="lede">' + esc(L('goal.missing')) + '</p>';
+    const cur = S.sel[g.id] || 'leave';
+    const now = inUseId(g);
+    const content = g.has_content
+      ? '<div class="row-label"><span>' + esc(L('goal.watching')) + '</span><span class="seg">' +
+        ['anime', 'live'].map((c) => '<button type="button" data-act="content" data-arg="' + c + '" aria-pressed="' + (S.content === c) + '">' +
+          esc(L('goal.' + c)) + '</button>').join('') + '</span></div>' : '';
+    const choice = (o) => '<button type="button" class="choice" data-act="pick" data-arg="' + g.id + ':' + o.id + '" aria-pressed="' + (cur === o.id) + '"' +
+      (o.available ? '' : ' disabled') + '><span class="dot"></span><span class="txt"><b>' + esc(o.label) +
+      (now === o.id ? '<span class="now">' + esc(L('goal.inUse')) + '</span>' : '') + '</b><span>' + esc(o.desc) + '</span>' +
+      (o.note ? '<span class="note">' + esc(o.note) + '</span>' : '') + '</span><span class="cost' + (o.heavy ? ' heavy' : '') + '">' + esc(o.cost) + '</span></button>';
+    return backLink() + '<h1>' + esc(g.title) + '</h1><p class="lede">' + esc(g.sub) + '</p>' + content +
+      '<div class="choices">' + g.options.map(choice).join('') + '</div>' +
+      '<p class="foot-note">' + esc(L('goal.finer')) + ' <a href="#/all">' + esc(L('goal.allLink')) + '</a></p>';
+  }
+
+  /* ---- 全部设置：后端 813 项选项库，按需分页搜索 ---- */
+  async function loadAll() {
+    const r = await API.dbOptions({ q: S.all.q, group: S.all.group, offset: 0, limit: 60 });
+    if (r && r.ok) { S.all.items = r.items || []; S.all.groups = r.groups || []; S.all.total = r.total || 0; }
+  }
+
+  function viewAll() {
+    return backLink() + '<h1>' + esc(L('all.h1')) + '</h1>' +
+      '<label class="sr" for="allQ">' + esc(L('all.search')) + '</label>' +
+      '<input id="allQ" class="search" type="search" value="' + esc(S.all.q) + '" placeholder="' + esc(L('all.ph')) + '" autocomplete="off">' +
+      '<div class="chips">' + [''].concat(S.all.groups).map((g) =>
+        '<button type="button" data-act="group" data-arg="' + esc(g) + '" aria-pressed="' + (S.all.group === g) + '">' + esc(g ? grp(g) : L('all.every')) + '</button>').join('') +
+      '</div><div id="allList">' + allList() + '</div>';
+  }
+
+  function allList() {
+    if (!S.all.items.length) return '<div class="list"><div class="empty">' + esc(L('all.none')) + '</div></div>';
+    const row = (it) => {
+      const key = it.key;
+      const changed = Object.prototype.hasOwnProperty.call(S.custom, key);
+      const cur = changed ? S.custom[key] : unq(S.conf.values[key]);
+      const opts = (it.options && it.options.length ? it.options : (it.suggest || [])).map(String);
+      const id = 'opt-' + key;
+      let ctl;
+      if (opts.length) {
+        const list = opts.indexOf(cur) < 0 && cur ? [cur].concat(opts) : opts;
+        ctl = '<select id="' + esc(id) + '" data-key="' + esc(key) + '"><option value="">' + esc(L('all.default')) + '</option>' +
+          list.map((v) => '<option' + (v === cur ? ' selected' : '') + ' value="' + esc(v) + '">' + esc(v) + '</option>').join('') + '</select>';
+      } else {
+        ctl = '<input id="' + esc(id) + '" data-key="' + esc(key) + '" value="' + esc(cur) + '" placeholder="' + esc(it.default || L('all.default')) + '">';
+      }
+      const name = it.label && it.label !== key ? it.label : key;
+      return '<div class="opt-row' + (changed ? ' changed' : '') + '"><div class="txt"><b>' + esc(name) + (name !== key ? '<code data-no-i18n>' + esc(key) + '</code>' : '') + '</b><span>' +
+        esc(String(it.desc || '').replace(/。/g, ' ')) + '</span></div><label class="sr" for="' + esc(id) + '">' + esc(name) + '</label>' + ctl + '</div>';
+    };
+    return '<div class="list">' + S.all.items.map(row).join('') + '</div><p class="foot-note">' +
+      esc(L('all.count', { n: S.all.items.length, total: S.all.total })) + '</p>';
+  }
+
+  /* ---- 体检 ---- */
+  async function loadCheck() {
+    await loadConf();
+    if (!S.conf.raw || !S.conf.raw.trim()) { S.check = { empty: true, list: [] }; return; }
+    const r = await API.analyze(S.conf.raw);
+    S.check = { list: r && r.ok ? (r.conflicts || []) : [], unknown: S.conf.unknown_keys || [] };
+  }
+
+  function viewCheck() {
+    const c = S.check || { list: [] };
+    if (c.empty) return backLink() + '<h1>' + esc(L('check.emptyH')) + '</h1><p class="lede">' + esc(L('check.emptySub')) + '</p>';
+    const items = c.list.slice();
+    if (c.unknown && c.unknown.length) {
+      items.push({ id: '_unknown', level: 'info', title: L('check.unknownT'), detail: L('check.unknownD'), fix: '', keys: c.unknown });
+    }
+    const problems = items.filter((i) => i.level !== 'info' && !S.fixed[i.id]).length;
+    const tips = items.filter((i) => i.level === 'info' && !S.fixed[i.id]).length;
+    const head = !items.length ? L('check.allClear') : problems ? Ln('check.problems', problems) : Ln('check.tipsOnly', tips);
+    const card = (i) => {
+      const fixable = !!S.fixes[i.id], done = !!S.fixed[i.id];
+      return '<div class="issue' + (done ? ' fixed' : '') + '"><span class="tag ' + (i.level === 'info' ? 'tip">' + esc(L('check.tip')) : 'problem">' + esc(L('check.problem'))) +
+        '</span><div class="txt"><b>' + esc(i.title) + '</b><span>' + esc(i.detail) + '</span>' + (i.fix ? '<span>' + esc(i.fix) + '</span>' : '') +
+        (i.keys && i.keys.length ? '<code data-no-i18n>' + esc(i.keys.join(' · ')) + '</code>' : '') + '</div>' +
+        (done ? '<span class="will-fix">' + svg('ok', 16, 2.4) + esc(L('check.willFix')) + '</span>'
+          : fixable ? '<button type="button" class="btn" data-act="fix" data-arg="' + esc(i.id) + '">' + esc(L('check.fix')) + '</button>' : '') + '</div>';
+    };
+    return backLink() + '<h1>' + esc(head) + '</h1><p class="lede">' + esc(L('check.sub')) + '</p>' +
+      '<div class="choices">' + items.map(card).join('') + '</div>' +
+      '<p class="foot-note">' + esc(L('check.experts')) + ' <a href="analyze.html">' + esc(L('check.expertsLink')) + '</a></p>';
+  }
+
+  /* ---- 快捷键 ---- */
+  async function loadKeys() {
+    const r = await API.keys(S.target);
+    S.keys = r && r.ok ? r : { files: [], effective: [] };
+    S.keyEdits = {}; S.capture = null; S.clash = null;
+  }
+
+  function keyRows() {
+    const k = S.keys || {};
+    const file = (k.files || []).find((f) => f.path === k.main);
+    return file ? file.rows : [];
+  }
+
+  /** 绑定行的「人话」：命令里 # 后面的说明（mpv-lazy / uosc 的写法），没有就用命令本身。 */
+  function actionOf(row) {
+    const cmd = String(row.cmd || '');
+    const i = cmd.indexOf('#');
+    const label = (row.comment || (i >= 0 ? cmd.slice(i + 1) : '')).replace(/^[!\s]+/, '').trim();
+    return { label: label || cmd.trim(), cmd: (i >= 0 ? cmd.slice(0, i) : cmd).trim() };
+  }
+
+  function viewKeys() {
+    const rows = keyRows().map((r, i) => ({ r, i })).filter((x) => x.r.kind === 'bind' && x.r.enabled && x.r.key);
+    const q = (S.keysQ || '').toLowerCase();
+    const shown = rows.filter((x) => !q || (x.r.key + ' ' + x.r.cmd + ' ' + (x.r.comment || '')).toLowerCase().indexOf(q) >= 0);
+    const line = (x) => {
+      const a = actionOf(x.r), key = S.keyEdits[x.i] || x.r.key, changed = S.keyEdits[x.i] && S.keyEdits[x.i] !== x.r.key;
+      const capturing = S.capture === x.i;
+      const clash = S.clash && S.clash.i === x.i ? S.clash : null;
+      return '<div class="key-row' + (changed ? ' changed' : '') + '"><div class="line"><span class="act"><span>' + esc(a.label) + '</span>' +
+        (a.label !== a.cmd ? '<code data-no-i18n>' + esc(a.cmd) + '</code>' : '') + '</span>' +
+        (capturing ? '<button type="button" class="capture" id="capture" data-act="capture-cancel">' + esc(L('keys.press')) + '</button>' +
+          '<button type="button" class="ghost" data-act="capture-cancel">' + esc(L('cancel')) + '</button>'
+          : '<kbd data-no-i18n>' + esc(key) + '</kbd><button type="button" class="ghost" data-act="capture" data-arg="' + x.i + '">' + esc(L('keys.change')) + '</button>') +
+        '</div>' + (clash ? '<div class="clash"><span>' + esc(L('keys.clash', { key: clash.key, action: clash.label })) + '</span>' +
+          '<button type="button" class="btn" data-act="swap">' + esc(L('keys.swap')) + '</button><button type="button" class="ghost" data-act="capture-cancel">' + esc(L('keys.keepOld')) + '</button></div>' : '') +
+        '</div>';
+    };
+    const where = S.keys && S.keys.needs_promote ? L('keys.wherePromote', { name: S.keys.promote_name || 'input-user.conf' })
+      : L('keys.where', { name: (S.keys && S.keys.main ? S.keys.main.split(/[\\/]/).pop() : 'input.conf') });
+    return backLink() + '<h1>' + esc(L('keys.h1')) + '</h1><p class="lede">' + esc(L('keys.sub')) + '</p>' +
+      '<label class="sr" for="keysQ">' + esc(L('keys.search')) + '</label><input id="keysQ" class="search" type="search" value="' + esc(S.keysQ || '') +
+      '" placeholder="' + esc(L('keys.ph')) + '" autocomplete="off">' +
+      '<div class="sec-title">' + esc(L('keys.yours', { n: rows.length })) + '</div>' +
+      '<div class="list" id="keyList">' + (shown.length ? shown.map(line).join('') : '<div class="empty">' + esc(rows.length ? L('keys.noMatch') : L('keys.noFile')) + '</div>') + '</div>' +
+      '<p class="foot-note">' + esc(where) + '</p>';
+  }
+
+  /** KeyboardEvent → mpv 键名（input.conf 写法）。 */
+  function mpvKey(e) {
+    const named = { ' ': 'SPACE', Enter: 'ENTER', Escape: 'ESC', Tab: 'TAB', Backspace: 'BS', Delete: 'DEL', Insert: 'INS',
+      ArrowLeft: 'LEFT', ArrowRight: 'RIGHT', ArrowUp: 'UP', ArrowDown: 'DOWN', Home: 'HOME', End: 'END', PageUp: 'PGUP', PageDown: 'PGDWN' };
+    if (['Shift', 'Control', 'Alt', 'Meta'].indexOf(e.key) >= 0) return '';
+    let k = named[e.key] || (/^F\d{1,2}$/.test(e.key) ? e.key : e.key.length === 1 ? e.key : '');
+    if (!k) return '';
+    const mods = [];
+    if (e.ctrlKey) mods.push('Ctrl');
+    if (e.altKey) mods.push('Alt');
+    if (e.metaKey) mods.push('Meta');
+    // 字母大小写已经表达了 Shift；只有命名键才需要写 Shift+
+    if (e.shiftKey && named[e.key]) mods.push('Shift');
+    return mods.concat([k]).join('+');
+  }
+
+  function takeKey(key) {
+    const i = S.capture;
+    const rows = keyRows();
+    const other = rows.findIndex((r, j) => j !== i && r.kind === 'bind' && r.enabled && (S.keyEdits[j] || r.key).toLowerCase() === key.toLowerCase());
+    if (other >= 0) {
+      S.clash = { i, other, key, label: actionOf(rows[other]).label };
+    } else {
+      S.keyEdits[i] = key; S.capture = null; S.clash = null;
+    }
+    S.capture = null;
+    render();
+  }
+
+  /* ---- 备份 ---- */
+  async function loadBackups() {
+    const r = await API.backups(S.target);
+    S.backups = r && r.ok ? r.backups : [];
+    S.openBk = null; S.confirmBk = null;
+  }
+
+  function when(sec) {
+    const d = new Date(sec * 1000);
+    try { return d.toLocaleString(I18N.lang() === 'en' ? 'en' : 'zh-CN', { dateStyle: 'medium', timeStyle: 'medium' }); } catch (e) { return d.toLocaleString(); }
+  }
+
+  function viewBackups() {
+    const list = S.backups || [];
+    const card = (b, i) => {
+      const open = S.openBk === i, confirm = S.confirmBk === i;
+      return '<div class="bk"><div class="line"><div class="txt"><b>' + esc(when(b.mtime)) + '</b><span class="muted" data-no-i18n>' + esc(b.orig) + '</span></div>' +
+        '<button type="button" class="ghost" data-act="bk-open" data-arg="' + i + '" aria-expanded="' + open + '">' + esc(open ? L('bk.hide') : L('bk.show')) + '</button>' +
+        (confirm ? '' : '<button type="button" class="btn" data-act="bk-ask" data-arg="' + i + '">' + esc(L('bk.restore')) + '</button>') + '</div>' +
+        (open ? '<div class="code">' + (S.bkText[b.path] || esc(L('loading'))) + '</div>' : '') +
+        (confirm ? '<div class="confirm"><span>' + esc(L('bk.confirm')) + '</span><button type="button" class="btn primary" data-act="bk-do" data-arg="' + i + '">' +
+          esc(L('bk.restore')) + '</button><button type="button" class="ghost" data-act="bk-cancel">' + esc(L('cancel')) + '</button></div>' : '') + '</div>';
+    };
+    return backLink() + '<h1>' + esc(L('bk.h1')) + '</h1><p class="lede">' + esc(L('bk.sub')) + '</p>' +
+      '<div class="choices">' + (list.length ? list.map(card).join('') : '<div class="list"><div class="empty">' + esc(L('bk.none')) + '</div></div>') + '</div>';
+  }
+
+  /** 备份与当前文件的行差：还原会带回哪些行（+）、去掉哪些行（-）。 */
+  async function bkDiff(b) {
+    const [old, cur] = await Promise.all([API.rawRead(b.path), API.rawRead(S.target + sep(S.target) + b.orig)]);
+    const lines = (r) => (r && r.ok ? String(r.text || '') : '').split(/\r?\n/).filter((x) => x.trim());
+    const a = lines(old), c = lines(cur);
+    const add = a.filter((x) => c.indexOf(x) < 0), del = c.filter((x) => a.indexOf(x) < 0);
+    if (!old || !old.ok) return '<span class="dim">' + esc((old && old.detail) || L('bk.unreadable')) + '</span>';
+    if (!add.length && !del.length) return '<span class="dim">' + esc(L('bk.same')) + '</span>';
+    return '<span class="dim">' + esc(L('bk.diffHint')) + '</span>\n' +
+      add.map((x) => '<span class="add">+ ' + esc(x) + '</span>').concat(del.map((x) => '<span class="del">- ' + esc(x) + '</span>')).join('\n');
+  }
+
+  /* ---- 首次运行 / 更换目标 ---- */
+  function viewStart() {
+    const list = S.candidates;
+    const choice = (d) => '<button type="button" class="choice" data-act="cand" data-arg="' + esc(d.path) + '" aria-pressed="' + (S.pick === d.path) + '">' +
+      '<span class="dot"></span><span class="txt"><b data-no-i18n>' + esc(d.path) + '</b><span>' + esc(d.source || '') + '</span></span>' +
+      (d.lazy ? '<span class="cost">' + esc(L('start.recommended')) + '</span>' : '') + '</button>';
+    return '<h1>' + esc(L('start.h1')) + '</h1><p class="lede">' + esc(list.length ? L('start.sub') : L('start.none')) + '</p>' +
+      '<div class="choices">' + list.map(choice).join('') + '</div>' +
+      '<div class="row-label" style="margin-top:16px"><label class="sr" for="startPath">' + esc(L('start.other')) + '</label>' +
+      '<input id="startPath" class="search" placeholder="' + esc(L('start.otherPh')) + '" value="' + esc(S.pick && !list.some((d) => d.path === S.pick) ? S.pick : '') + '"></div>' +
+      '<div class="row-label"><button type="button" class="btn primary" data-act="start-go"' + (S.pick ? '' : ' disabled') + '>' + esc(L('start.go')) + '</button>' +
+      '<span class="muted">' + esc(L('start.later')) + '</span></div>' +
+      '<p class="foot-note">' + esc(L('start.noMpv')) + ' <a href="downloads.html">' + esc(L('start.getLazy')) + '</a></p>';
+  }
+
+  /* ------------------------------------------------------------- 底栏 / 抽屉 / 提示 */
+  function renderFoot() {
+    const foot = $('foot');
+    if (S.view === 'start' || S.view === 'backups') { foot.innerHTML = ''; return; }
+    if (S.view === 'keys') {
+      const n = Object.keys(S.keyEdits).filter((i) => S.keyEdits[i] !== keyRows()[i].key).length;
+      foot.innerHTML = '<span' + (n ? '' : ' class="muted"') + '>' + esc(n ? Ln('keys.changed', n) : L('noChanges')) + '</span><span class="grow"></span>' +
+        '<button type="button" class="btn primary" data-act="keys-save"' + (n ? '' : ' disabled') + '>' + esc(L('save')) + '</button>';
+      return;
+    }
+    const p = pending();
+    foot.innerHTML = (p.count ? '<span class="pending-dot"></span><b>' + esc(Ln('changes', p.count)) + '</b>' : '<span class="muted">' + esc(L('noChanges')) + '</span>') +
+      '<span class="grow"></span><button type="button" class="btn outline" data-act="drawer">' + esc(L('viewConf')) + '</button>' +
+      '<button type="button" class="btn primary" data-act="save"' + (p.count ? '' : ' disabled') + '>' + esc(L('save')) + '</button>';
+  }
+
+  async function openDrawer() {
+    const d = $('drawer');
+    d.hidden = false;
+    d.innerHTML = '<div class="row-label" style="margin:0"><b>mpv.conf</b><span class="muted">' + esc(L('drawer.what')) + '</span><span class="grow"></span>' +
+      '<button type="button" class="ghost" data-act="drawer-close" aria-label="' + esc(L('close')) + '">✕</button></div><div class="code" id="drawerCode">' + esc(L('loading')) + '</div>';
+    const p = pending();
+    const code = $('drawerCode');
+    if (!p.count) { code.innerHTML = '<span class="dim">' + esc(L('drawer.nothing')) + '</span>'; return; }
+    const r = await API.configPreview(payload(p));
+    if (!r || !r.ok) { code.innerHTML = '<span class="del">' + esc((r && r.detail) || L('error')) + '</span>'; return; }
+    // 只列真正的选项行：空行和工具自己的抬头块（# ### …）对用户没有信息
+    const lines = String(r.unified || '').split('\n')
+      .filter((x) => /^[+-](?![+-])/.test(x))
+      .map((x) => [x[0], x.slice(1).trim()])
+      .filter((x) => x[1] && !(x[0] === '+' && /^#\s*(#|由 MPV Config Builder|Written by MPV Config Builder)/.test(x[1])));
+    code.innerHTML = '<span class="dim">' + esc(L('drawer.keep')) + '</span>\n' + (lines.length
+      ? lines.map((x) => '<span class="' + (x[0] === '+' ? 'add' : 'del') + '">' + esc(x[0] + ' ' + x[1]) + '</span>').join('\n')
+      : '<span class="dim">' + esc(L('drawer.same')) + '</span>');
+  }
+  function closeDrawer() { $('drawer').hidden = true; }
+
+  let toastTimer = null;
+  function toast(text, opts) {
+    const t = $('toast');
+    t.className = 'toast' + (opts && opts.err ? ' err' : '');
+    t.innerHTML = (opts && opts.err ? '' : svg('ok', 18, 2.2)) + '<span>' + esc(text) + '</span>' +
+      (opts && opts.undo ? '<button type="button" data-act="undo">' + esc(L('undo')) + '</button>' : '');
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    const hide = () => { if (!t.matches(':hover')) t.hidden = true; else toastTimer = setTimeout(hide, 2000); };
+    toastTimer = setTimeout(hide, opts && opts.undo ? 10000 : 5000);
+  }
+
+  function closeMenu() { $('menu').hidden = true; $('menuBtn').setAttribute('aria-expanded', 'false'); }
+
+  /* ------------------------------------------------------------- 动作 */
+  async function save() {
+    const p = pending();
+    if (!p.count) return;
+    const r = await API.configApply(payload(p));
+    if (!r || !r.ok) { toast((r && r.detail) || L('error'), { err: true }); return; }
+    S.lastBackup = (r.backups || [])[0] || null;
+    S.sel = {}; S.custom = {}; S.fixed = {};
+    closeDrawer();
+    await loadConf();
+    if (S.view === 'check') await loadCheck();
+    render();
+    toast(L('saved'), { undo: !!S.lastBackup });
+  }
+
+  async function undo() {
+    if (!S.lastBackup) return;
+    const r = await API.restore(S.lastBackup);
+    $('toast').hidden = true;
+    if (!r || !r.ok) { toast((r && r.detail) || L('error'), { err: true }); return; }
+    S.lastBackup = null;
+    await loadConf();
+    if (S.view === 'check') await loadCheck();
+    render();
+    toast(L('undone'));
+  }
+
+  async function saveKeys() {
+    const rows = keyRows().map((r, i) => (S.keyEdits[i] ? Object.assign({}, r, { key: S.keyEdits[i] }) : r));
+    const r = S.keys.needs_promote
+      ? await API.keysPromote({ target: S.target, rows })
+      : await API.keysSave({ path: S.keys.main, rows });
+    if (!r || !r.ok) { toast((r && r.detail) || L('error'), { err: true }); return; }
+    S.keys = null;
+    await loadKeys();
+    render();
+    toast(L('keys.saved'));
+  }
+
+  const ACT = {
+    pick(arg) { const [g, o] = arg.split(':'); S.sel[g] = o; render(); },
+    async content(arg) { S.content = arg; await loadGoals(); render(); },
+    fix(arg) { S.fixed[arg] = true; render(); },
+    async group(arg) { S.all.group = arg; await loadAll(); render(); },
+    drawer() { if ($('drawer').hidden) openDrawer(); else closeDrawer(); },
+    'drawer-close': closeDrawer,
+    save, undo,
+    capture(arg) { S.capture = +arg; S.clash = null; render(); const c = $('capture'); if (c) c.focus(); },
+    'capture-cancel'() { S.capture = null; S.clash = null; render(); },
+    swap() {
+      const c = S.clash, rows = keyRows();
+      S.keyEdits[c.other] = S.keyEdits[c.i] || rows[c.i].key;
+      S.keyEdits[c.i] = c.key;
+      S.clash = null; render();
+    },
+    'keys-save': saveKeys,
+    async 'bk-open'(arg) {
+      const i = +arg, b = S.backups[i];
+      S.openBk = S.openBk === i ? null : i; render();
+      if (S.openBk === i && !S.bkText[b.path]) { S.bkText[b.path] = await bkDiff(b); render(); }
+    },
+    'bk-ask'(arg) { S.confirmBk = +arg; render(); },
+    'bk-cancel'() { S.confirmBk = null; render(); },
+    async 'bk-do'(arg) {
+      const b = S.backups[+arg];
+      const r = await API.restore(b.path);
+      if (!r || !r.ok) { toast((r && r.detail) || L('error'), { err: true }); return; }
+      S.bkText = {};
+      await Promise.all([loadBackups(), loadConf()]);
+      render();
+      toast(L('bk.done', { when: when(b.mtime) }));
+    },
+    cand(arg) { S.pick = arg; render(); },
+    async 'start-go'() {
+      if (!S.pick) return;
+      const r = await API.backups(S.pick);       // 后端顺带校验这个目录能不能用
+      if (!r || !r.ok) { toast((r && r.detail) || L('start.bad'), { err: true }); return; }
+      await setTarget(r.target || S.pick);
+      location.hash = '#/home';
+    }
+  };
+
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-act]');
+    if (el && !el.disabled && ACT[el.dataset.act]) { e.preventDefault(); ACT[el.dataset.act](el.dataset.arg); return; }
+    if (!e.target.closest('#menu, #menuBtn')) closeMenu();
+  });
+
+  document.addEventListener('input', (e) => {
+    const t = e.target;
+    if (t.id === 'allQ') {
+      S.all.q = t.value;
+      clearTimeout(S.all.timer);
+      S.all.timer = setTimeout(async () => { await loadAll(); $('allList').innerHTML = allList(); }, 200);
+    } else if (t.id === 'keysQ') {
+      S.keysQ = t.value;
+      const list = document.createElement('div');
+      list.innerHTML = viewKeys();
+      $('keyList').innerHTML = list.querySelector('#keyList').innerHTML;
+    } else if (t.id === 'startPath') {
+      S.pick = t.value.trim();
+      const go = document.querySelector('[data-act="start-go"]');
+      if (go) go.disabled = !S.pick;
+      document.querySelectorAll('[data-act="cand"]').forEach((b) => b.setAttribute('aria-pressed', 'false'));
+    }
+  });
+
+  document.addEventListener('change', (e) => {
+    const key = e.target.dataset && e.target.dataset.key;
+    if (!key) return;
+    const v = e.target.value.trim();
+    if (v === '' || v === unq(S.conf.values[key])) delete S.custom[key]; else S.custom[key] = v;
+    const row = e.target.closest('.opt-row');
+    if (row) row.classList.toggle('changed', Object.prototype.hasOwnProperty.call(S.custom, key));
+    renderFoot();
+  });
+
+  // 只在「按新键」按钮获得焦点时接管键盘 —— 不是全局快捷键
+  document.addEventListener('keydown', (e) => {
+    if (S.capture == null || e.target.id !== 'capture') return;
+    if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey) { e.preventDefault(); ACT['capture-cancel'](); return; }
+    const k = mpvKey(e);
+    if (!k) return;
+    e.preventDefault();
+    takeKey(k);
+  });
+
+  $('menuBtn').addEventListener('click', () => {
+    const m = $('menu');
+    m.hidden = !m.hidden;
+    $('menuBtn').setAttribute('aria-expanded', String(!m.hidden));
+  });
+  $('menu').addEventListener('click', (e) => { if (e.target.closest('a')) closeMenu(); });
+  $('langBtn').addEventListener('click', () => I18N.setLang(I18N.next()));
+  document.addEventListener('i18n:change', async () => { await loadGoals(); render(); });
+  window.addEventListener('hashchange', route);
+  window.addEventListener('beforeunload', (e) => {
+    if (pending().count || Object.keys(S.keyEdits).length) { e.preventDefault(); e.returnValue = ''; }
+  });
+
+  /* ------------------------------------------------------------- 启动 */
+  async function boot() {
+    const st = await API.status();
+    S.status = st && st.version ? st : null;
+    const saved = store.get().target;
+    const found = (st && st.candidate_details || []).filter((d) => d.exists);
+    S.candidates = found.map((d) => Object.assign({}, d, { lazy: st.lazy_pc && d.path === st.lazy_pc }));
+    S.pick = saved || (st && st.lazy_pc) || '';
+    const t = saved || (st && st.target) || '';
+    if (t) await setTarget(t); else await loadGoals();
+    await route();
+  }
+  boot();
+})();

@@ -123,6 +123,8 @@ const API = {
   restore: (path) => API.post('/api/restore', {
     path, target: (typeof APP !== 'undefined' && APP.target) || ''
   }),
+  goals: (target, content) => API.get('/api/goals?content=' + encodeURIComponent(content || 'anime')
+    + (target ? '&target=' + encodeURIComponent(target) : '')),
   backups: (target) => API.get('/api/backups'
     + (target ? '?target=' + encodeURIComponent(target) : '')),
   downloads: (target, kind) => API.get('/api/downloads'
@@ -1079,6 +1081,12 @@ function initTauriChrome() {
 
 function bootUI() {
   initTauriChrome();
+  // 目标优先界面（app.html）自带顶栏、菜单与底栏：只要窗口按钮与主题，
+  // 不要老页面的导航条 / 状态栏 / 全站搜索 —— 否则又回到「一屏全是入口」。
+  if (document.body && document.body.dataset.shell === 'app') {
+    initTheme();
+    return;
+  }
   initTopbarNav();
   initGlobalSearch();
   initTheme();

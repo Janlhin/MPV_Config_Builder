@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MPV Config Builder</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<!-- 目标优先界面（goal-first workbench）。设计说明：docs/engineering/goal-first-ui.md
+     data-shell="app"：api.js 只装窗口按钮与主题，不装老页面的导航条 / 状态栏。 -->
+<body data-page="app" data-shell="app">
+<header class="topbar app-top">
+  <span class="brand">MPV Config Builder</span>
+  <span class="target-pill" id="targetPill" hidden>
+    <span class="muted" data-i18n="app.editing">正在编辑</span>
+    <code id="targetPath" data-no-i18n></code>
+    <a href="#/start" class="link-btn" data-i18n="app.change">更换</a>
+  </span>
+  <span class="grow"></span>
+  <button type="button" class="ghost" id="langBtn"></button>
+  <button type="button" class="ghost icon" id="menuBtn" aria-haspopup="true" aria-expanded="false" data-i18n-title="app.more">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
+  </button>
+  <nav class="menu" id="menu" hidden>
+    <a href="guide.html?doc=guide" data-i18n="app.menu.guide">入门指南</a>
+    <a href="downloads.html" data-i18n="app.menu.downloads">下载脚本与字体</a>
+    <a href="#/backups" data-i18n="app.menu.backups">备份与还原</a>
+    <a href="hell.html" data-i18n="app.menu.raw">以文本方式编辑 mpv.conf</a>
+    <hr>
+    <button type="button" data-theme-toggle data-i18n="app.menu.theme">切换深色 / 浅色</button>
+    <a href="index.html" data-i18n="app.menu.classic">旧版界面</a>
+    <a href="guide.html?doc=thanks" data-i18n="app.menu.about">关于与致谢</a>
+  </nav>
+</header>
+
+<main id="main" class="app-main" tabindex="-1"></main>
+<footer id="foot" class="app-foot"></footer>
+<aside id="drawer" class="drawer" hidden></aside>
+<div id="toast" class="toast" role="status" hidden></div>
+
+<script src="i18n.js"></script>
+<script src="i18n-zh2en.js"></script>
+<script src="api.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

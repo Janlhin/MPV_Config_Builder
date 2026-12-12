@@ -241,7 +241,7 @@ compares this list with what actually exists):
 ```
 core/          UI-agnostic logic (29 modules)
 webui/         web UI
-  server.py      local server + JSON API (48 endpoints, stdlib only)
+  server.py      local server + JSON API (49 endpoints, stdlib only)
   api.py         transport-agnostic dispatch (shared by HTTP and stdio)
   stdio.py       stdio transport: protocol on stdout, logs on stderr
   static/        9 pages
