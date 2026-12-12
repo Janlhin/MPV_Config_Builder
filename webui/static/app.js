@@ -77,6 +77,11 @@
     candidates: [], pick: '', picking: false
   };
 
+  // 扩展视图（app-*.js）的登记处：路由、待保存改动、保存后清理。设计见 goal-first-ui.md「Full rebuild」
+  const EXT = { views: {}, pend: [], saved: [], inputs: [] };
+  // 有 tool 的扩展视图出现在主页工具行和双栏侧栏里
+  const extTools = () => Object.keys(EXT.views).filter((n) => EXT.views[n].tool).map((n) => Object.assign({ name: n }, EXT.views[n].tool));
+
   const store = {
     get() { try { return JSON.parse(localStorage.getItem('mpvcb') || '{}'); } catch (e) { return {}; } },
     set(patch) { try { localStorage.setItem('mpvcb', JSON.stringify(Object.assign(store.get(), patch))); } catch (e) { /* 隐私模式 */ } }
@@ -106,6 +111,13 @@
       f.disable.forEach((k) => disable.add(k));
     });
     Object.keys(S.custom).forEach((k) => { count++; values[k] = S.custom[k]; });
+    EXT.pend.forEach((fn) => {
+      const x = fn();
+      if (!x || !x.count) return;
+      count += x.count;
+      Object.assign(values, x.values || {});
+      (x.disable || []).forEach((k) => disable.add(k));
+    });
     Object.keys(values).forEach((k) => disable.delete(k));
     return { values, disable: Array.from(disable), count };
   }
@@ -116,16 +128,21 @@
   }
 
   /** 选项的每个键是否都已是这个值，且它要注释掉的键在文件里确实不在。
-   *  glsl-shaders 由 loader 单独放在 conf.shaders 里。 */
+   *  glsl-shaders 由 loader 单独放在 conf.shaders 里，vf=vapoursynth= 的脚本放在 conf.memc。 */
   function matches(o) {
     const keys = Object.keys(o.values);
     if (!keys.length) return false;
     // 「轻度」会注释掉 glsl-shaders：文件里还挂着 shader 时它就不算「正在使用」
-    const gone = (o.disable || []).every((k) => (k === 'glsl-shaders' ? !(S.conf.shaders || []).length : !unq(S.conf.values[k])));
+    const gone = (o.disable || []).every((k) => (k === 'glsl-shaders' ? !(S.conf.shaders || []).length
+      : k === 'vf' ? !S.conf.memc && !unq(S.conf.values.vf) : !unq(S.conf.values[k])));
     return gone && keys.every((k) => {
       if (k === 'glsl-shaders') {
         const want = unq(o.values[k]).split(/[;,]/).filter(Boolean).join(';').toLowerCase();
         return want === (S.conf.shaders || []).join(';').toLowerCase();
+      }
+      if (k === 'vf' && S.conf.memc) {
+        const m = /vapoursynth="?([^"]+)"?/.exec(unq(o.values.vf));
+        return !!m && m[1].toLowerCase() === unq(S.conf.memc).toLowerCase();
       }
       return unq(S.conf.values[k]) === unq(o.values[k]);
     });
@@ -173,6 +190,8 @@
     if (S.view === 'check') await loadCheck();
     if (S.view === 'keys' && !S.keys) await loadKeys();
     if (S.view === 'backups') await loadBackups();
+    const ext = EXT.views[S.view];
+    if (ext && ext.load) await ext.load(S.arg);
     render(true);
   }
 
@@ -180,7 +199,10 @@
   function render(fresh) {
     const views = { start: viewStart, home: viewHome, goal: viewGoal, all: viewAll, check: viewCheck, keys: viewKeys, backups: viewBackups };
     const main = $('main');
-    const cls = { start: 'page', home: 'page home', goal: 'page goal', all: 'page narrow wide' }[S.view] || (views[S.view] ? 'page narrow' : 'page home');
+    const ext = EXT.views[S.view];
+    if (ext) views[S.view] = ext.render;
+    const cls = { start: 'page', home: 'page home', goal: 'page goal', all: 'page narrow wide' }[S.view] ||
+      (ext && ext.cls) || (views[S.view] ? 'page narrow' : 'page home');
     main.innerHTML = '<div class="' + cls + (fresh ? ' page-in' : '') + '">' + (views[S.view] || viewHome)() + '</div>';
     if (fresh) main.scrollTop = 0;
     renderFoot();
@@ -204,6 +226,7 @@
       S.goals.map((g) => item('#/goal/' + g.id, g.id, g.title, picked(g) ? '<span class="pending-dot"></span>' : '')).join('') +
       '<div class="sec-title">' + esc(L('side.tools')) + '</div>' +
       item('#/check', 'check', L('check.tile'), nFix ? '<span class="count">' + nFix + '</span>' : '') +
+      extTools().map((t) => item('#/' + t.name, t.name, L(t.label))).join('') +
       item('#/keys', 'keys', L('keys.tile')) + item('#/backups', 'backups', L('bk.h1')) + item('#/all', 'all', L('all.h1'));
   }
 
@@ -247,6 +270,7 @@
     return '<h1>' + esc(L('home.h1')) + '</h1><p class="lede">' + esc(L('home.sub')) + '</p>' +
       '<div class="goals">' + S.goals.map(card).join('') + '</div><div class="tools">' +
       tool('#/check', 'check', L('check.tile'), nFix ? '<span class="badge">' + esc(Ln('check.badge', nFix)) + '</span>' : '') +
+      extTools().map((t) => tool('#/' + t.name, t.name, L(t.label))).join('') +
       tool('#/keys', 'keys', L('keys.tile')) + tool('#/all', 'all', L('all.h1')) + '</div>';
   }
 
@@ -479,6 +503,8 @@
   function renderFoot() {
     const foot = $('foot');
     if (S.view === 'start' || S.view === 'backups') { foot.innerHTML = ''; return; }
+    const ext = EXT.views[S.view];
+    if (ext && ext.foot !== undefined) { foot.innerHTML = ext.foot ? ext.foot() : ''; return; }
     if (S.view === 'keys') {
       const n = Object.keys(S.keyEdits).filter((i) => S.keyEdits[i] !== keyRows()[i].key).length;
       foot.innerHTML = '<span' + (n ? '' : ' class="muted"') + '>' + esc(n ? Ln('keys.changed', n) : L('noChanges')) + '</span><span class="grow"></span>' +
@@ -534,6 +560,7 @@
     if (!r || !r.ok) { toast((r && r.detail) || L('error'), { err: true }); return; }
     S.lastBackup = (r.backups || [])[0] || null;
     S.sel = {}; S.custom = {}; S.fixed = {};
+    EXT.saved.forEach((fn) => fn());
     closeDrawer();
     await loadConf();
     if (S.view === 'check') await loadCheck();
@@ -626,6 +653,7 @@
 
   document.addEventListener('input', (e) => {
     const t = e.target;
+    if (EXT.inputs.some((fn) => fn(e))) return;
     if (t.id === 'allQ') {
       S.all.q = t.value;
       clearTimeout(S.all.timer);
@@ -693,5 +721,19 @@
     if (t) await setTarget(t); else await loadGoals();
     await route();
   }
-  boot();
+  window.APPX = {
+    S, L, Ln, $, svg, grp, unq, sep, confPath, store, when, backLink,
+    render, renderFoot, toast, loadConf, pending,
+    /** 登记一个视图：{ render, load?(arg), cls?, acts?, input?(e) → 已处理返回 true, foot?() | null } */
+    view(name, def) {
+      EXT.views[name] = def;
+      if (def.tool && def.tool.icon) ICON[name] = def.tool.icon;
+      Object.assign(ACT, def.acts || {});
+      if (def.input) EXT.inputs.push(def.input);
+    },
+    /** 登记待保存改动：fn() → { values, disable, count }；onSaved 在保存成功后清空它 */
+    pending(fn, onSaved) { EXT.pend.push(fn); if (onSaved) EXT.saved.push(onSaved); }
+  };
+  // app-*.js 在本文件之后同步载入；DOMContentLoaded 时它们都已登记好
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();

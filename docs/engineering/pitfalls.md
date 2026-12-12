@@ -14,6 +14,9 @@
 
 - 8 位颜色是 `#AARRGGBB`（透明度在前）；`#` 之后一律算注释 → 颜色值必须写成 `"#RRGGBB"`。
 - 光写选项名 = `=yes`；`vf=` 路径含空格必须整体加引号（否则 mpv 报解析失败）。
+- 滤镜链的参数**自带引号**时（`vf = vapoursynth="~~/vs/x.vpy"`）整串不能再套一层：
+  `"vapoursynth="…""` 会被 mpv 拆坏。`format_option_value` 对 vf / af 一族这样的值原样保留
+  （2026-12-12 实测：目标页「补帧」与新 Shader 视图都写出过套两层的行）。
 - 未改动的行可以逐字节原样写回；include 链里引的都是 profile（跟随 include 不会污染全局值）。
 
 **下载 / mpv-lazy**

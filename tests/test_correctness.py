@@ -189,6 +189,14 @@ class ConfigSyntaxTest(unittest.TestCase):
         self.assertEqual(strip_inline_comment("sub-color=#FFD766"), "sub-color=")
         self.assertEqual(strip_inline_comment('sub-color="#FFD766"'), 'sub-color="#FFD766"')
         self.assertTrue(needs_quotes("#FFD766"))
+        from core.schema import format_option_line
+        # 滤镜参数自带引号时不再整体套引号（套两层 mpv 会解析失败）
+        self.assertEqual(format_option_line("vf", 'vapoursynth="~~/vs/MEMC_RIFE_NV.vpy"'),
+                         'vf = vapoursynth="~~/vs/MEMC_RIFE_NV.vpy"')
+        self.assertEqual(format_option_line("vf", 'vapoursynth="C:/my dir/a b.vpy"'),
+                         'vf = vapoursynth="C:/my dir/a b.vpy"')
+        # 其它键照旧：值里有引号就整体加
+        self.assertEqual(format_option_line("sub-font", 'a"b'), 'sub-font = "a"b"')
         self.assertFalse(needs_quotes('"#FFD766"'))
 
     def test_color_values_are_written_quoted(self):
