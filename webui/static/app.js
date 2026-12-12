@@ -77,6 +77,9 @@
     candidates: [], pick: '', picking: false
   };
 
+  // 扩展视图（app-*.js）的登记处：路由、待保存改动、保存后清理。设计见 goal-first-ui.md「Full rebuild」
+  const EXT = { views: {}, pend: [], saved: [], inputs: [] };
+
   const store = {
     get() { try { return JSON.parse(localStorage.getItem('mpvcb') || '{}'); } catch (e) { return {}; } },
     set(patch) { try { localStorage.setItem('mpvcb', JSON.stringify(Object.assign(store.get(), patch))); } catch (e) { /* 隐私模式 */ } }
@@ -106,6 +109,13 @@
       f.disable.forEach((k) => disable.add(k));
     });
     Object.keys(S.custom).forEach((k) => { count++; values[k] = S.custom[k]; });
+    EXT.pend.forEach((fn) => {
+      const x = fn();
+      if (!x || !x.count) return;
+      count += x.count;
+      Object.assign(values, x.values || {});
+      (x.disable || []).forEach((k) => disable.add(k));
+    });
     Object.keys(values).forEach((k) => disable.delete(k));
     return { values, disable: Array.from(disable), count };
   }
@@ -173,6 +183,8 @@
     if (S.view === 'check') await loadCheck();
     if (S.view === 'keys' && !S.keys) await loadKeys();
     if (S.view === 'backups') await loadBackups();
+    const ext = EXT.views[S.view];
+    if (ext && ext.load) await ext.load(S.arg);
     render(true);
   }
 
@@ -180,7 +192,10 @@
   function render(fresh) {
     const views = { start: viewStart, home: viewHome, goal: viewGoal, all: viewAll, check: viewCheck, keys: viewKeys, backups: viewBackups };
     const main = $('main');
-    const cls = { start: 'page', home: 'page home', goal: 'page goal', all: 'page narrow wide' }[S.view] || (views[S.view] ? 'page narrow' : 'page home');
+    const ext = EXT.views[S.view];
+    if (ext) views[S.view] = ext.render;
+    const cls = { start: 'page', home: 'page home', goal: 'page goal', all: 'page narrow wide' }[S.view] ||
+      (ext && ext.cls) || (views[S.view] ? 'page narrow' : 'page home');
     main.innerHTML = '<div class="' + cls + (fresh ? ' page-in' : '') + '">' + (views[S.view] || viewHome)() + '</div>';
     if (fresh) main.scrollTop = 0;
     renderFoot();
@@ -479,6 +494,8 @@
   function renderFoot() {
     const foot = $('foot');
     if (S.view === 'start' || S.view === 'backups') { foot.innerHTML = ''; return; }
+    const ext = EXT.views[S.view];
+    if (ext && ext.foot !== undefined) { foot.innerHTML = ext.foot ? ext.foot() : ''; return; }
     if (S.view === 'keys') {
       const n = Object.keys(S.keyEdits).filter((i) => S.keyEdits[i] !== keyRows()[i].key).length;
       foot.innerHTML = '<span' + (n ? '' : ' class="muted"') + '>' + esc(n ? Ln('keys.changed', n) : L('noChanges')) + '</span><span class="grow"></span>' +
@@ -534,6 +551,7 @@
     if (!r || !r.ok) { toast((r && r.detail) || L('error'), { err: true }); return; }
     S.lastBackup = (r.backups || [])[0] || null;
     S.sel = {}; S.custom = {}; S.fixed = {};
+    EXT.saved.forEach((fn) => fn());
     closeDrawer();
     await loadConf();
     if (S.view === 'check') await loadCheck();
@@ -626,6 +644,7 @@
 
   document.addEventListener('input', (e) => {
     const t = e.target;
+    if (EXT.inputs.some((fn) => fn(e))) return;
     if (t.id === 'allQ') {
       S.all.q = t.value;
       clearTimeout(S.all.timer);
@@ -693,5 +712,18 @@
     if (t) await setTarget(t); else await loadGoals();
     await route();
   }
-  boot();
+  window.APPX = {
+    S, L, Ln, $, svg, grp, unq, sep, confPath, store, when, backLink,
+    render, renderFoot, toast, loadConf, pending,
+    /** 登记一个视图：{ render, load?(arg), cls?, acts?, input?(e) → 已处理返回 true, foot?() | null } */
+    view(name, def) {
+      EXT.views[name] = def;
+      Object.assign(ACT, def.acts || {});
+      if (def.input) EXT.inputs.push(def.input);
+    },
+    /** 登记待保存改动：fn() → { values, disable, count }；onSaved 在保存成功后清空它 */
+    pending(fn, onSaved) { EXT.pend.push(fn); if (onSaved) EXT.saved.push(onSaved); }
+  };
+  // app-*.js 在本文件之后同步载入；DOMContentLoaded 时它们都已登记好
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();
