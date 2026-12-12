@@ -198,6 +198,40 @@ kbd { min-width: 28px; height: 28px; padding: 0 9px; display: inline-flex; align
 @keyframes page-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .page-in { animation: none; } }
 
+/* 双栏布局（进阶，可选）：侧栏 | 内容 | 停靠的 mpv.conf。body.panes 由 app.js 切换 */
+body.panes { display: grid; grid-template-columns: 248px minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr) auto; }
+body.panes .app-top { grid-column: 1 / -1; }
+body.panes .side { grid-column: 1; grid-row: 2 / 4; }
+body.panes .app-main { grid-column: 2; grid-row: 2; }
+body.panes .drawer { grid-column: 3; grid-row: 2; position: static; width: 360px; box-shadow: none; overflow: auto; }
+body.panes .app-foot { grid-column: 2 / 4; grid-row: 3; }
+.side { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px 16px; overflow: auto; border-right: 1px solid var(--line-soft); background: var(--bar); }
+.side .sec-title { margin: 16px 0 6px 10px; }
+.side a { height: 38px; padding: 0 10px; display: flex; align-items: center; gap: 10px; border-radius: 8px; color: var(--text-2); text-decoration: none; font-size: 13px; }
+.side a svg { color: var(--muted); flex-shrink: 0; }
+.side a:hover { background: var(--panel-2); }
+.side a[aria-current="page"] { background: var(--sel-bg); color: var(--text); font-weight: 600; }
+.side a[aria-current="page"] svg { color: var(--accent-text); }
+.side .count { min-width: 20px; height: 20px; padding: 0 6px; display: flex; align-items: center; justify-content: center; border-radius: 10px;
+  background: var(--chip-bg); color: var(--chip-text); font-size: 11px; font-weight: 600; }
+.panes .page.goal, .panes .page.narrow { width: min(820px, calc(100% - 64px)); padding-top: 32px; }
+.panes .back, .panes .art-big { display: none; }
+.panes .goal-wrap { grid-template-columns: minmax(0, 1fr); }
+.panes h1 { font-size: 26px; }
+.panes .choices { gap: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.panes .choice { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 13px 18px; box-shadow: none; }
+.panes .choice:last-child { border-bottom: 0; }
+.panes .choice .txt b { font-size: 15px; }
+.panes .choices .issue, .panes .choices .bk { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+.writes { margin-top: 24px; }
+.w-row { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.3fr); gap: 16px; padding: 10px 18px; border-bottom: 1px solid var(--line-soft); }
+.w-row:last-child { border-bottom: 0; }
+.w-row code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.w-row .w-now { color: var(--muted); }
+.w-row .w-after { color: var(--accent-text); }
+.w-head { color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+@media (max-width: 900px) { body.panes { grid-template-columns: 200px minmax(0, 1fr) auto; } body.panes .drawer { width: 280px; } }
+
 /* Tauri 窗口按钮（与 style.css 同一份规格） */
 .win-controls { position: fixed; top: 0; right: 0; z-index: 100; display: flex; height: 44px; align-items: stretch; }
 .win-btn { width: 44px; border: 0; background: transparent; color: var(--text); font-size: 15px; line-height: 1; cursor: pointer; }

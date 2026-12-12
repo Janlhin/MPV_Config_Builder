@@ -27,6 +27,7 @@
     check: '<path d="M9 12l2 2 4-4"/><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/>',
     keys: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
     all: '<path d="M4 7h16M4 12h16M4 17h10"/>',
+    backups: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
     back: '<path d="M15 6l-6 6 6 6"/>',
     ok: '<path d="M5 12l5 5 9-10"/>'
   };
@@ -80,6 +81,8 @@
     get() { try { return JSON.parse(localStorage.getItem('mpvcb') || '{}'); } catch (e) { return {}; } },
     set(patch) { try { localStorage.setItem('mpvcb', JSON.stringify(Object.assign(store.get(), patch))); } catch (e) { /* 隐私模式 */ } }
   };
+  // 双栏布局（进阶，可选）：同一份数据、同一条写盘路径，只换排布
+  const panes = () => store.get().layout === 'panes';
   const sep = (p) => (p.indexOf('\\') >= 0 ? '\\' : '/');
   const confPath = () => S.target.replace(/[\\/]+$/, '') + sep(S.target) + 'mpv.conf';
   const unq = (v) => String(v == null ? '' : v).trim().replace(/^"(.*)"$/, '$1');
@@ -158,8 +161,11 @@
     const h = (location.hash || '#/home').replace(/^#\/?/, '').split('/');
     S.view = h[0] || 'home';
     S.arg = decodeURIComponent(h[1] || '');
-    closeMenu(); closeDrawer();
+    closeMenu();
+    if (!panes()) closeDrawer();               // 双栏里 mpv.conf 是停靠的一栏，切页不收起
     if (!S.target && S.view !== 'start') { location.hash = '#/start'; return; }
+    // 双栏没有单独的主页：侧栏已经列出全部目标，直接打开第一个
+    if (panes() && S.view === 'home') { location.replace('#/goal/' + (S.goals[0] ? S.goals[0].id : 'sharp')); return; }
     if (S.view === 'all' && !S.all.items.length) await loadAll();
     if (S.view === 'check') await loadCheck();
     if (S.view === 'keys' && !S.keys) await loadKeys();
@@ -176,6 +182,41 @@
     if (fresh) main.scrollTop = 0;
     renderFoot();
     renderTop();
+    renderSide();
+    if (panes() && !$('drawer').hidden) openDrawer();   // 停靠的 diff 跟着改动刷新
+  }
+
+  function renderSide() {
+    const on = panes() && S.view !== 'start';
+    document.body.classList.toggle('panes', on);
+    const side = $('side');
+    side.hidden = !on;
+    if (!on) return;
+    const here = (href) => (location.hash === href ? ' aria-current="page"' : '');
+    const item = (href, icon, label, extra) => '<a href="' + href + '"' + here(href) + '>' + svg(icon, 17, 1.9) +
+      '<span class="grow">' + esc(label) + '</span>' + (extra || '') + '</a>';
+    const nFix = Object.keys(S.fixed).length;
+    side.setAttribute('aria-label', L('side.aria'));
+    side.innerHTML = '<div class="sec-title">' + esc(L('side.improve')) + '</div>' +
+      S.goals.map((g) => item('#/goal/' + g.id, g.id, g.title, picked(g) ? '<span class="pending-dot"></span>' : '')).join('') +
+      '<div class="sec-title">' + esc(L('side.tools')) + '</div>' +
+      item('#/check', 'check', L('check.tile'), nFix ? '<span class="count">' + nFix + '</span>' : '') +
+      item('#/keys', 'keys', L('keys.tile')) + item('#/backups', 'backups', L('bk.h1')) + item('#/all', 'all', L('all.h1'));
+  }
+
+  /** 双栏目标页下方：选中的那项具体会写哪些键（现在的值 → 保存后的值）。 */
+  function writesBlock(g) {
+    const o = picked(g);
+    const head = '<div class="sec-title">' + esc(L('writes.h')) + '</div>';
+    if (!o) return '<div class="writes">' + head + '<div class="list"><div class="empty">' + esc(L('writes.none')) + '</div></div></div>';
+    const now = (k) => (k === 'glsl-shaders' ? (S.conf.shaders || []).join(';') : unq(S.conf.values[k])) || '—';
+    const row = (k, after) => '<div class="w-row"><code data-no-i18n>' + esc(k) + '</code><code class="w-now" data-no-i18n title="' + esc(now(k)) + '">' +
+      esc(now(k)) + '</code><code class="w-after" data-no-i18n title="' + esc(after) + '">' + esc(after) + '</code></div>';
+    return '<div class="writes">' + head + '<div class="list"><div class="w-row w-head"><span>' + esc(L('writes.key')) + '</span><span>' +
+      esc(L('writes.now')) + '</span><span>' + esc(L('writes.after')) + '</span></div>' +
+      Object.keys(o.values).map((k) => row(k, unq(o.values[k]))).join('') +
+      // 要注释掉的键只在文件里真有这一行时才列（没有就什么也不会发生）
+      o.disable.filter((k) => !(k in o.values) && now(k) !== '—').map((k) => row(k, L('writes.off'))).join('') + '</div></div>';
   }
 
   function renderTop() {
@@ -184,6 +225,7 @@
     $('targetPath').textContent = S.target ? confPath() : '';
     $('targetPath').title = S.target;
     $('langBtn').textContent = I18N.lang() === 'en' ? '中文' : 'English';
+    $('layoutBtn').textContent = L(panes() ? 'menu.panesOff' : 'menu.panesOn');
   }
 
   const backLink = () => '<a class="back" href="#/home">' + svg('back', 18, 2) + esc(L('allGoals')) + '</a>';
@@ -223,6 +265,7 @@
       (o ? '<span class="badge">' + esc(o.label) + '</span>' : '') + '</div><figcaption>' + esc(L('goal.art')) + '</figcaption></figure>' +
       '<div class="goal-side">' + backLink() + '<h1>' + esc(g.title) + '</h1><p class="lede">' + esc(g.sub) + '</p>' + content +
       '<div class="choices">' + g.options.map(choice).join('') + '</div>' +
+      (panes() ? writesBlock(g) : '') +
       '<p class="foot-note">' + esc(L('goal.finer')) + ' <a href="#/all">' + esc(L('goal.allLink')) + '</a></p></div></div>';
   }
 
@@ -612,6 +655,11 @@
   });
   $('menu').addEventListener('click', (e) => { if (e.target.closest('a')) closeMenu(); });
   $('langBtn').addEventListener('click', () => I18N.setLang(I18N.next()));
+  $('layoutBtn').addEventListener('click', () => {
+    store.set({ layout: panes() ? '' : 'panes' });
+    closeMenu(); closeDrawer();
+    route();
+  });
   document.addEventListener('i18n:change', async () => { await loadGoals(); render(); });
   window.addEventListener('hashchange', route);
   window.addEventListener('beforeunload', (e) => {
