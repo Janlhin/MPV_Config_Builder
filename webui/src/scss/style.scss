@@ -798,3 +798,222 @@ body { animation: page-in .12s ease-out; }
 .win-btn:hover { background: rgba(128, 128, 128, .16); }
 .win-btn.win-close:hover { background: #d33; color: #fff; }
 
+/* ---- issue #13：影院风经典模式选择器（只作用于 index，老页面保持原样） ---- */
+body[data-page="index"] {
+  @include theme-vars($app-dark);
+  --bg-soft: #0A0A0B;
+  --border: #2E2E33;
+  --danger: #FFB4AB;
+  --body: "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  color-scheme: dark;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--body);
+}
+html[data-theme="light"] body[data-page="index"] {
+  @include theme-vars($app-light);
+  --bg-soft: #FAF8F4;
+  --border: #D9D3C7;
+  --danger: #A3261B;
+  --accent: #8A5A00;
+  --accent-2: #8A5A00;
+  --accent-ink: #FFFFFF;
+  --accent-text: #8A5A00;
+  --shadow: 0 8px 24px rgba(20, 30, 60, .10);
+  color-scheme: light;
+}
+body[data-page="index"] a { color: var(--accent-text); }
+body[data-page="index"] :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+
+/* 顶栏：品牌 + 目标 + 常驻导航 + 工具 + ⋯；窄窗口整体换行。 */
+body[data-page="index"] .topbar {
+  height: 56px; min-height: 56px; padding: 0 24px; gap: 12px;
+  background: var(--bg); border-bottom: 1px solid var(--line-soft);
+}
+body[data-page="index"] .brand {
+  display: inline-flex; align-items: center; white-space: nowrap;
+  font: 700 14px/1 var(--display); letter-spacing: .06em; text-transform: uppercase;
+}
+body[data-page="index"] .brand::before {
+  content: ""; width: 8px; height: 8px; margin-right: 9px; flex: none; background: var(--accent);
+}
+body[data-page="index"] .brand small {
+  margin-left: 8px; color: var(--faint); font: 400 11px/1 var(--mono);
+  letter-spacing: 0; text-transform: none;
+}
+body[data-page="index"] .target {
+  flex: 0 1 320px; min-width: 0; max-width: min(38vw, 380px);
+  padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--field);
+  color: var(--muted); font-size: 11px;
+}
+body[data-page="index"] .target code { color: var(--muted); font: 11px var(--mono); }
+body[data-page="index"] .topbar .btn,
+body[data-page="index"] .topbar-tools .btn {
+  height: 32px; padding: 0 14px; display: inline-flex; align-items: center;
+  border: 1px solid var(--line); border-radius: 17px; background: transparent;
+  color: var(--text-2); font-size: 12px; white-space: nowrap;
+}
+body[data-page="index"] .topbar .btn:hover,
+body[data-page="index"] .topbar-tools .btn:hover { border-color: var(--accent); color: var(--accent-text); }
+body[data-page="index"] .topbar-tools { order: 5; gap: 8px; margin-left: 0; }
+body[data-page="index"] .menu-wrap { order: 6; position: relative; }
+body[data-page="index"] .menu {
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 40; width: 244px;
+  padding: 6px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 12px; box-shadow: 0 12px 32px rgba(0,0,0,.35);
+}
+body[data-page="index"] .menu a,
+body[data-page="index"] .menu button {
+  display: block; width: 100%; padding: 9px 12px; border: 0; border-radius: 6px;
+  background: none; color: var(--text); font-size: 13px; text-align: left;
+  text-decoration: none; cursor: pointer;
+}
+body[data-page="index"] .menu a:hover,
+body[data-page="index"] .menu button:hover { background: var(--panel-2); color: var(--accent-text); }
+body[data-page="index"] .menu hr { border: 0; border-top: 1px solid var(--line); margin: 6px 4px; }
+/* api.js 注入的常驻导航图标仍是 emoji 文本（verify.py 按文本断言），
+   这里只把字形藏起来，用内联 SVG 遮罩画同款图标，视觉上不留 emoji。 */
+body[data-page="index"] .topnav-ico {
+  display: inline-block; width: 14px; height: 14px; flex: none;
+  font-size: 0; line-height: 0; background-color: currentColor;
+  -webkit-mask-repeat: no-repeat; -webkit-mask-position: center; -webkit-mask-size: contain;
+  mask-repeat: no-repeat; mask-position: center; mask-size: contain;
+}
+body[data-page="index"] .topnav-link[href="analyze.html"] .topnav-ico {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='black'%20stroke-width='2'%20stroke-linecap='round'%3E%3Cpath%20d='M9%2012l2%202%204-4'/%3E%3Cpath%20d='M12%203l8%204v5c0%205-3.5%208-8%209-4.5-1-8-4-8-9V7z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='black'%20stroke-width='2'%20stroke-linecap='round'%3E%3Cpath%20d='M9%2012l2%202%204-4'/%3E%3Cpath%20d='M12%203l8%204v5c0%205-3.5%208-8%209-4.5-1-8-4-8-9V7z'/%3E%3C/svg%3E");
+}
+body[data-page="index"] .topnav-link[href="keys.html"] .topnav-ico {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='black'%20stroke-width='2'%20stroke-linecap='round'%3E%3Crect%20x='2'%20y='6'%20width='20'%20height='12'%20rx='2'/%3E%3Cpath%20d='M6%2010h.01M10%2010h.01M14%2010h.01M18%2010h.01M7%2014h10'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='black'%20stroke-width='2'%20stroke-linecap='round'%3E%3Crect%20x='2'%20y='6'%20width='20'%20height='12'%20rx='2'/%3E%3Cpath%20d='M6%2010h.01M10%2010h.01M14%2010h.01M18%2010h.01M7%2014h10'/%3E%3C/svg%3E");
+}
+body[data-page="index"] .topnav-link[href="downloads.html"] .topnav-ico {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='black'%20stroke-width='2'%20stroke-linecap='round'%3E%3Cpath%20d='M12%203v12m0%200l4-4m-4%204-4-4M4%2017v3h16v-3'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='black'%20stroke-width='2'%20stroke-linecap='round'%3E%3Cpath%20d='M12%203v12m0%200l4-4m-4%204-4-4M4%2017v3h16v-3'/%3E%3C/svg%3E");
+}
+/* 全站搜索按钮同样是 api.js 注入的 emoji 文本；换成内联 SVG 放大镜。 */
+body[data-page="index"] .gsearch-btn {
+  width: 32px; height: 32px; padding: 0; display: inline-flex;
+  align-items: center; justify-content: center;
+  border: 1px solid var(--line); border-radius: 17px; background: transparent;
+  color: var(--text-2); font-size: 0; line-height: 0;
+}
+body[data-page="index"] .gsearch-btn::before {
+  content: ""; width: 15px; height: 15px; display: block; background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='black'%20stroke-width='2'%20stroke-linecap='round'%3E%3Ccircle%20cx='11'%20cy='11'%20r='7'/%3E%3Cpath%20d='M16%2016l5%205'/%3E%3C/svg%3E") center/contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='black'%20stroke-width='2'%20stroke-linecap='round'%3E%3Ccircle%20cx='11'%20cy='11'%20r='7'/%3E%3Cpath%20d='M16%2016l5%205'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+
+/* 主区：kicker + 大标题 + 四张宽卡片。 */
+body[data-page="index"] .chooser {
+  width: min(1120px, calc(100% - 48px)); max-width: none; margin: 0 auto;
+  padding: 56px 0 80px; text-align: left;
+}
+body[data-page="index"] .kicker {
+  font: 11px var(--mono); letter-spacing: .22em; color: var(--accent-text); text-transform: uppercase;
+}
+body[data-page="index"] .chooser h1 {
+  margin: 16px 0 0; font: 600 clamp(32px, 6vw, 52px)/1.05 var(--display);
+  letter-spacing: -.03em;
+}
+body[data-page="index"] .chooser .sub { margin: 14px 0 0; color: var(--muted); font-size: 17px; line-height: 1.7; }
+body[data-page="index"] .cards {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px; margin-top: 34px; text-align: left;
+}
+body[data-page="index"] .mode-card {
+  display: flex; flex-direction: column; overflow: hidden; padding: 0;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--panel);
+  color: var(--text); text-decoration: none;
+  transition: border-color .18s ease, transform .18s ease;
+}
+body[data-page="index"] .mode-card:hover { border-color: var(--faint); transform: translateY(-2px); }
+body[data-page="index"] .mode-card.hell { border-color: var(--line); }
+body[data-page="index"] .mode-card.hell::after { display: none; }
+body[data-page="index"] .mode-card .art {
+  position: relative; display: block; height: 128px; flex: none;
+  background: var(--panel-2); overflow: hidden;
+}
+body[data-page="index"] .art svg { display: block; width: 100%; height: 100%; }
+body[data-page="index"] .art .art-tag {
+  position: absolute; left: 10px; top: 9px; font: 9px var(--mono);
+  letter-spacing: .1em; color: var(--muted);
+}
+body[data-page="index"] .art-dim { stroke: var(--faint); }
+body[data-page="index"] .art-lit { stroke: var(--text); }
+body[data-page="index"] .art-acc { stroke: var(--accent); }
+body[data-page="index"] .mode-card .body {
+  display: flex; flex-direction: column; gap: 8px; flex: 1; padding: 16px 18px 18px;
+}
+body[data-page="index"] .mode-card h2 {
+  margin: 0; font: 600 19px/1.2 var(--display); color: var(--text);
+}
+body[data-page="index"] .mode-card p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+body[data-page="index"] .mode-card ul {
+  margin: auto 0 0; padding: 10px 0 0; list-style: none; border-top: 1px solid var(--line);
+}
+body[data-page="index"] .mode-card li {
+  position: relative; padding-left: 13px; color: var(--muted); font: 10px/1.9 var(--mono);
+}
+body[data-page="index"] .mode-card li::before { content: "/"; position: absolute; left: 0; color: var(--accent-text); }
+body[data-page="index"] .mode-card .go {
+  display: inline-flex; align-items: center; gap: 6px; margin-top: 10px;
+  color: var(--muted); font: 11px var(--mono);
+}
+body[data-page="index"] .mode-card .go svg { width: 13px; height: 13px; }
+body[data-page="index"] .mode-card:hover .go { color: var(--accent-text); }
+
+/* 次要入口：一排药丸，下面保留原有说明与全部链接。 */
+body[data-page="index"] .tools {
+  display: flex; flex-wrap: wrap; gap: 10px; margin-top: 32px;
+  padding-top: 22px; border-top: 1px solid var(--line);
+}
+body[data-page="index"] .pill {
+  height: 44px; padding: 0 18px; display: inline-flex; align-items: center; gap: 8px;
+  border: 1px solid var(--line); border-radius: 22px; color: var(--text);
+  font-size: 13px; text-decoration: none;
+}
+body[data-page="index"] .pill::before {
+  content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent);
+}
+body[data-page="index"] .pill:hover { background: var(--panel-2); border-color: var(--faint); }
+body[data-page="index"] .secondary {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 34px;
+}
+body[data-page="index"] .secondary .card {
+  margin: 0; padding: 18px 20px; border: 1px solid var(--line-soft);
+  border-radius: 12px; background: transparent;
+}
+body[data-page="index"] .secondary .card h2 {
+  margin: 0 0 6px; font: 600 15px/1.3 var(--display);
+}
+body[data-page="index"] .secondary .card .note { margin: 0; font-size: 12.5px; line-height: 1.7; color: var(--muted); }
+body[data-page="index"] .secondary .quick { margin-top: 12px; }
+body[data-page="index"] .secondary .quick .btn {
+  height: 36px; padding: 0 14px; border: 1px solid var(--line); border-radius: 18px;
+  background: var(--panel); color: var(--text); font-size: 12px;
+}
+body[data-page="index"] .secondary .quick .btn:hover { border-color: var(--accent); color: var(--accent-text); }
+body[data-page="index"] .footer-note {
+  margin: 24px 0 0; font: 10.5px/1.9 var(--mono); color: var(--faint);
+}
+
+@media (max-width: 1000px) {
+  body[data-page="index"] .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  body[data-page="index"] .secondary { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 900px) {
+  body[data-page="index"] .topbar { height: auto; min-height: 56px; flex-wrap: wrap; padding: 10px 16px; }
+  body[data-page="index"] .topbar .spacer { flex-basis: 100%; height: 0; }
+  body[data-page="index"] .target { flex: 1 1 280px; max-width: none; }
+}
+@media (max-width: 640px) {
+  body[data-page="index"] .chooser { width: calc(100% - 32px); padding: 32px 0 60px; }
+  body[data-page="index"] .cards { grid-template-columns: minmax(0, 1fr); }
+  body[data-page="index"] .chooser .sub { font-size: 15px; }
+  body[data-page="index"] .menu { width: min(244px, calc(100vw - 32px)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  body[data-page="index"] .mode-card { transition: none; transform: none; }
+}
+
