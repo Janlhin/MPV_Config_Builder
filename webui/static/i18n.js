@@ -33,7 +33,12 @@
 
   var STORE_KEY = 'mpvcb-lang';
   var DEFAULT_LANG = 'zh-CN';
-  var SUPPORTED = ['zh-CN', 'en'];
+  // 顺序即顶栏切换顺序：zh-CN → en → de → zh-CN。保留前两档的顺序，
+  // 老用户点一下仍是英文；德语放在第三档（三态切换）。
+  var SUPPORTED = ['zh-CN', 'en', 'de'];
+  // 系统语言检测的优先级（与 navigator.languages 的顺序无关）：
+  // 已保存的手动选择 > zh* > de* > en* > 有语言值则英文兜底 > 无值则中文。
+  var LANG_PRIORITY = [['zh', 'zh-CN'], ['de', 'de'], ['en', 'en']];
 
   /* 数字的唯一来源。两种语言都用 {n} 引用它 —— 别在 DICT 里再写一遍数字。
    * TODO(i18n): 829 是数据文件里的原始条数、813 是界面可写进配置的条数，
@@ -137,6 +142,11 @@
 
       'index.h1': '选择使用模式',
       'index.sub': '四个模式共用同一套配置逻辑，随时可以来回切换，已勾的选择不会丢',
+      'index.art.label': '模式示意',
+      'index.art.aria.basic': '模式示意：步骤',
+      'index.art.aria.advanced': '模式示意：滑杆',
+      'index.art.aria.expert': '模式示意：网格',
+      'index.art.aria.hell': '模式示意：终端',
 
       'mode.basic.h2': '基础模式',
       'mode.basic.p': '4 个问题，选完就有一套能用的配置',
@@ -728,7 +738,7 @@
       'app.check.tile': '检查我的配置',
       'app.check.tileSub': '找出写错和互相打架的设置',
       'app.check.badge': '{n} 项待修复',
-      'app.check.badge1': '{n} 项待修复',
+      'app.check.badge1': '1 项待修复',
       'app.keys.tile': '快捷键',
       'app.keys.tileSub': '改每个按键的作用',
       'app.goal.missing': '找不到这个目标。',
@@ -752,9 +762,9 @@
       'app.check.unknownD': '可能是拼错了，或者是旧版本的写法。mpv 会忽略它们。',
       'app.check.allClear': '没发现问题。',
       'app.check.problems': '配置能用，但有 {n} 个问题要修。',
-      'app.check.problems1': '配置能用，但有 {n} 个问题要修。',
+      'app.check.problems1': '配置能用，但有 1 个问题要修。',
       'app.check.tipsOnly': '看起来不错，还有 {n} 条建议。',
-      'app.check.tipsOnly1': '看起来不错，还有 {n} 条建议。',
+      'app.check.tipsOnly1': '看起来不错，还有 1 条建议。',
       'app.check.tip': '建议',
       'app.check.problem': '问题',
       'app.check.willFix': '将修复',
@@ -777,7 +787,7 @@
       'app.keys.where': '改动保存到 {name}，保存前会先备份。',
       'app.keys.wherePromote': '播放器自带的键位文件不会被改：你的改动另存到 {name}（升级 mpv-lazy 也不会丢）。',
       'app.keys.changed': '改了 {n} 个快捷键',
-      'app.keys.changed1': '改了 {n} 个快捷键',
+      'app.keys.changed1': '改了 1 个快捷键',
       'app.keys.saved': '快捷键已保存，原文件已备份。',
       'app.bk.h1': '备份',
       'app.bk.sub': '每次保存都会留一份，随时可以回到任意一份。',
@@ -805,7 +815,7 @@
       'app.start.bad': '这个目录用不了。',
       'app.noChanges': '还没有改动',
       'app.changes': '{n} 处改动',
-      'app.changes1': '{n} 处改动',
+      'app.changes1': '1 处改动',
       'app.viewConf': '查看 mpv.conf',
       'app.save': '保存',
       'app.saved': '已保存到 mpv.conf，原文件已备份。',
@@ -914,6 +924,11 @@
 
       'index.h1': 'Choose a mode',
       'index.sub': 'All four modes share the same config logic — switch back and forth any time, your selections are kept',
+      'index.art.label': 'Illustration',
+      'index.art.aria.basic': 'Illustration: steps',
+      'index.art.aria.advanced': 'Illustration: sliders',
+      'index.art.aria.expert': 'Illustration: grid',
+      'index.art.aria.hell': 'Illustration: terminal',
 
       'mode.basic.h2': 'Basic',
       'mode.basic.p': 'Four questions, and you walk away with a working config',
@@ -1589,16 +1604,27 @@
     }
   };
 
+  // 德语表单独放在 i18n-de.js（纯数据，本文件已接近 1800 行，不再往里塞 700 条）。
+  // 页面按 i18n.js → i18n-de.js → i18n-zh2en.js 的顺序加载；index.html 不改，
+  // 由 ensureGerman() 在启动时按需注入同一个文件，加载完成后再画第一帧。
+  function mergeGerman() {
+    if (!window.I18N_DE || DICT.de) return;
+    var d = {};
+    Object.keys(window.I18N_DE).forEach(function (k) { d[k] = window.I18N_DE[k]; });
+    DICT.de = d;
+  }
+
   var current = (function () {
     try {
       var s = localStorage.getItem('mpvcb-lang');
-      return (s === 'en' || s === 'zh-CN') ? s : DEFAULT_LANG;
+      return SUPPORTED.indexOf(s) >= 0 ? s : DEFAULT_LANG;
     } catch (e) { return DEFAULT_LANG; }
   })();
 
-  /** 取当前语言的翻译表（缺语言就退回默认语言，不会白屏） */
+  /** 取当前语言的翻译表（缺语言/半个表都退回英文再中文，不会白屏，也不会露中文原文） */
   function table(lang) {
-    return DICT[lang] || DICT[DEFAULT_LANG];
+    if (DICT[lang]) return DICT[lang];
+    return lang === 'de' && DICT.en ? DICT.en : DICT[DEFAULT_LANG];
   }
 
   /** 把 {name} 替换成 VARS 里对应的值 —— 数字只有一份来源 */
@@ -1614,8 +1640,9 @@
    */
   function t(key, extra) {
     var s = table(current)[key];
+    if (s === undefined && current === 'de') s = table('en')[key];
     if (s === undefined) s = table(DEFAULT_LANG)[key];
-    if (s === undefined) return key;          // 两条都没有：显示 key 本身，比空白好排查
+    if (s === undefined) return key;          // 三张表都没有：显示 key 本身，比空白好排查
     var vars = extra || VARS;
     return String(s).replace(/\{(\w+)\}/g, function (m, k) {
       return Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m;
@@ -1641,7 +1668,10 @@
   var _timer = null;
 
   function loadDict() {
-    var d = window.I18N_ZH2EN || {};
+    // 选项说明的德语对照表目前没有完整数据库：德语与英文一样走
+    // i18n-zh2en.js 的「中文原文 → 英文」整串精确匹配（有文档说明的英文兜底），
+    // 绝不把中文原文留在德语界面里。将来若有 I18N_ZH2DE，优先用它。
+    var d = window.I18N_ZH2DE || window.I18N_ZH2EN || {};
     EXACT = d;
     ENTRIES = Object.keys(d).map(function (k) { return [k, d[k]]; });
     // 长的先替换：否则先替掉「文档」，就再也吃不到「文档 · MPV Config Builder」了
@@ -1677,7 +1707,7 @@
       if (p.closest && p.closest('[data-i18n],[data-i18n-html],[data-no-i18n]')) continue;
       var orig = _origText.get(n);
       if (orig === undefined) { orig = n.nodeValue; _origText.set(n, orig); }
-      var out = (current === 'en') ? zh2en(orig) : orig;
+      var out = (current === 'zh-CN') ? orig : zh2en(orig);
       if (out !== n.nodeValue) { n.nodeValue = out; changed++; }
     }
     ['placeholder', 'title'].forEach(function (a) {
@@ -1687,7 +1717,7 @@
         var m = _origAttr.get(el);
         if (!m) { m = {}; _origAttr.set(el, m); }
         if (m[a] === undefined) m[a] = v;
-        var out = (current === 'en') ? zh2en(m[a]) : m[a];
+        var out = (current === 'zh-CN') ? m[a] : zh2en(m[a]);
         if (out !== v) el.setAttribute(a, out);
       });
     });
@@ -1698,7 +1728,7 @@
   function observe() {
     if (_obs || typeof MutationObserver === 'undefined') return;
     _obs = new MutationObserver(function () {
-      if (current !== 'en') return;         // 中文是原文，不用管
+      if (current === 'zh-CN') return;      // 中文是原文，不用管
       clearTimeout(_timer);
       _timer = setTimeout(function () { walkDict(); }, 60);
     });
@@ -1725,6 +1755,9 @@
     scope.querySelectorAll('[data-i18n-title]').forEach(function (el) {
       el.title = t(el.getAttribute('data-i18n-title'));
     });
+    scope.querySelectorAll('[data-i18n-aria-label]').forEach(function (el) {
+      el.setAttribute('aria-label', t(el.getAttribute('data-i18n-aria-label')));
+    });
     scope.querySelectorAll('[data-i18n-ph]').forEach(function (el) {
       el.placeholder = t(el.getAttribute('data-i18n-ph'));
     });
@@ -1744,10 +1777,10 @@
     try { return localStorage.getItem(STORE_KEY); } catch (e) { return null; }
   }
 
-  /* 系统默认显示语言 → 本工具支持的语言（只有 zh-CN / en 两套）。
+  /* 系统默认显示语言 → 本工具支持的语言（zh-CN / en / de）。
      Tauri/WebView2 下 navigator.languages 跟 Windows 显示语言；浏览器下跟浏览器
-     UI 语言。按用户偏好顺序取第一个我们支持的：zh* → zh-CN，en* → en；
-     一个都不支持但有值 → 英文兜底（英文当国际通用）；读不到 navigator → 中文，
+     UI 语言。优先级固定为 zh* → de* → en*（与列表里的先后无关，见 LANG_PRIORITY）；
+     一个都不支持但有值 → 英文兜底（国际通用）；读不到 navigator → 中文，
      跟以前的固定默认一致。
      只在「用户没手动切过」时用；手动切换会写 localStorage，永远以它为准。 */
   function detectSystemLang() {
@@ -1759,10 +1792,12 @@
         list = [navigator.language];
       }
     } catch (e) { return DEFAULT_LANG; }
-    for (var i = 0; i < list.length; i++) {
-      var l = String(list[i] || '').toLowerCase();
-      if (l === 'zh' || l.indexOf('zh-') === 0) return 'zh-CN';
-      if (l === 'en' || l.indexOf('en-') === 0) return 'en';
+    for (var p = 0; p < LANG_PRIORITY.length; p++) {
+      var code = LANG_PRIORITY[p][0];
+      for (var i = 0; i < list.length; i++) {
+        var l = String(list[i] || '').toLowerCase();
+        if (l === code || l.indexOf(code + '-') === 0) return LANG_PRIORITY[p][1];
+      }
     }
     return list.length ? 'en' : DEFAULT_LANG;
   }
@@ -1783,7 +1818,7 @@
     return lang;
   }
 
-  /** 下一个语言（只有两种，切来切去就够用；将来加语言这里要改成菜单） */
+  /** 下一个语言（三态轮换：中文 → 英文 → 德语 → 中文） */
   function next() {
     var i = SUPPORTED.indexOf(current);
     return SUPPORTED[(i + 1) % SUPPORTED.length];
@@ -1793,6 +1828,10 @@
   function bindToggle(root) {
     var scope = root || document;
     scope.querySelectorAll('[data-lang-toggle]').forEach(function (b) {
+      // api.js 也会在 DOMContentLoaded 里调 bindToggle()；德语表异步加载后
+      // i18n.js 的 boot 会晚一步再调一次。不幂等的话一次点击会切两档。
+      if (b.__i18nToggleBound) return;
+      b.__i18nToggleBound = true;
       b.addEventListener('click', function () {
         setLang(next());
         b.textContent = '🌐 ' + t('lang.name');
@@ -1802,16 +1841,42 @@
     });
   }
 
+  /* 德语表是独立文件：显式 <script> 已加载就直接用（页面加载顺序
+     i18n.js → i18n-de.js → i18n-zh2en.js）；没加载的页面（index.html）在这里
+     动态注入一次，等它就绪再画第一帧，避免德语系统首屏闪中文。
+     加载失败也不能白屏：t() 会自动退回英文。 */
+  function ensureGerman(done) {
+    if (window.I18N_DE) { mergeGerman(); done(); return; }
+    var fired = false;
+    function finish() {
+      if (fired) return;
+      fired = true;
+      mergeGerman();
+      done();
+    }
+    var s = document.createElement('script');
+    s.src = 'i18n-de.js';
+    s.onload = finish;
+    s.onerror = finish;
+    setTimeout(finish, 2000);
+    (document.head || document.documentElement).appendChild(s);
+  }
+
   // 页面一解析完就刷一遍。i18n.js 放在 </body> 前，那时 DOM 已经就绪，
   // 但为保险起见两种时机都处理（和 api.js 一个思路）。
+  var booted = false;
   function boot() {
+    if (booted) return;
+    booted = true;
     var saved = readStored();
     if (saved && SUPPORTED.indexOf(saved) >= 0) current = saved;
     else current = detectSystemLang();
     loadDict();
-    apply();
-    bindToggle();
-    observe();
+    ensureGerman(function () {
+      apply();
+      bindToggle();
+      observe();
+    });
   }
 
   if (document.readyState === 'loading') {

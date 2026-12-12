@@ -1,0 +1,17 @@
+{
+  "name": "mpv-config-builder-webui",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Frontend sources for MPV Config Builder. Output stays in webui/static so the Python server and Tauri frontendDist keep working.",
+  "scripts": {
+    "build": "npm run build:ts && npm run build:scss",
+    "build:ts": "tsc -p tsconfig.json",
+    "build:scss": "sass --no-source-map --style=expanded src/scss/style.scss static/style.css && sass --no-source-map --style=expanded src/scss/app.scss static/app.css",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "watch": "tsc -p tsconfig.json --watch"
+  },
+  "devDependencies": {
+    "sass": "1.109.0",
+    "typescript": "5.9.3"
+  }
+}

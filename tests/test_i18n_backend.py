@@ -45,6 +45,20 @@ class I18nContextTest(unittest.TestCase):
         set_lang("en")
         self.assertEqual(T("苹果", "apple"), "apple")
 
+    def test_set_de_and_back(self):
+        set_lang("de")
+        self.assertEqual(get_lang(), "de")
+        set_lang(None)
+        self.assertEqual(get_lang(), "zh")
+
+    def test_t_german_and_fallback_chain(self):
+        set_lang("de")
+        self.assertEqual(T("苹果", "apple", "Apfel"), "Apfel")
+        # 半翻译的调用点：de → en → zh，绝不露中文原文。
+        self.assertEqual(T("苹果", "apple"), "apple")
+        self.assertEqual(T("苹果", "apple", None), "apple")
+        self.assertEqual(T("苹果", None, None), "苹果")
+
     def test_thread_isolation(self):
         import threading
 
@@ -168,6 +182,46 @@ class DetailTranslationTest(unittest.TestCase):
         detail = (r.payload or {}).get("detail") or ""
         self.assertTrue(detail, str(r.payload))
         self.assertNotRegex(detail, r"[\u4e00-\u9fff]", detail)
+
+
+class GermanDetailTranslationTest(unittest.TestCase):
+    """de 请求下报错串必须德语化；?lang= 与 body.lang 两条入口都要认。"""
+
+    def setUp(self):
+        set_lang(None)
+
+    def tearDown(self):
+        set_lang(None)
+
+    def test_td_fixed_and_dynamic(self):
+        from core.i18n import TD
+        set_lang("de")
+        self.assertEqual(TD("准备中…"), "Wird vorbereitet…")
+        self.assertEqual(TD("缺少 path 或 text"), "path oder text fehlt")
+        got = TD("已合并 3 处改动到 mpv.conf（已备份 mpv.conf.bak）")
+        self.assertIn("Änderungen zusammengeführt", got)
+        self.assertIn("Sicherung: mpv.conf.bak", got)
+        self.assertNotRegex(got, r"[\u4e00-\u9fff]")
+
+    def test_td_keeps_user_path(self):
+        from core.i18n import TD
+        set_lang("de")
+        got = TD("找不到文件：C:\\用户\\mpv.conf")
+        self.assertTrue(got.startswith("Datei nicht gefunden: "))
+        self.assertIn("C:\\用户\\mpv.conf", got)
+
+    def test_dispatch_accepts_query_and_body_lang(self):
+        from webui import api
+        q = api.dispatch(api.Request(path="/api/raw", method="GET",
+                                     query={"lang": "de"}))
+        b = api.dispatch(api.Request(path="/api/raw", method="POST",
+                                     body={"lang": "de"}))
+        for r in (q, b):
+            detail = (r.payload or {}).get("detail") or ""
+            self.assertTrue(detail)
+            self.assertNotRegex(detail, r"[\u4e00-\u9fff]", detail)
+        set_lang(None)
+        self.assertEqual(get_lang(), "zh")
 
 
 if __name__ == "__main__":

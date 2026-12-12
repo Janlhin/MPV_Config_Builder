@@ -40,7 +40,8 @@ were live. The live number belongs to the command output and CI artifacts.
 | Browser UI smoke | ✅ | real-browser checks in `verify.py` |
 | Lint (Ruff) | ✅ | phase-1 ratchet: `E9` / `F63` / `F7` / `F82`; broader rules follow |
 | Formatting (Ruff format) | ⛔ | baseline would reformat 82 files; mechanical follow-up |
-| Type checking | ⛔ | 9 / 1559 defs annotated at the audit; use a ratchet, not `mypy --strict` |
+| Type checking | ⛔ | 9 / 1559 defs annotated at the Python audit; use a ratchet, not `mypy --strict` |
+| Frontend TS / SCSS build | ✅ | `npm --prefix webui run build` + `run typecheck` (strict `tsc`, Sass 1.109.0) |
 | Coverage | ✅ | core + webui: 84% local / 77% CI with skips; gate 75% |
 | Rust fmt/clippy/test | ✅ | `quality` workflow and local commands |
 | Dependency updates | ✅ | Dependabot config (pip, cargo, GitHub Actions) |
