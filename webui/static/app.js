@@ -79,6 +79,8 @@
 
   // 扩展视图（app-*.js）的登记处：路由、待保存改动、保存后清理。设计见 goal-first-ui.md「Full rebuild」
   const EXT = { views: {}, pend: [], saved: [], inputs: [] };
+  // 有 tool 的扩展视图出现在主页工具行和双栏侧栏里
+  const extTools = () => Object.keys(EXT.views).filter((n) => EXT.views[n].tool).map((n) => Object.assign({ name: n }, EXT.views[n].tool));
 
   const store = {
     get() { try { return JSON.parse(localStorage.getItem('mpvcb') || '{}'); } catch (e) { return {}; } },
@@ -224,6 +226,7 @@
       S.goals.map((g) => item('#/goal/' + g.id, g.id, g.title, picked(g) ? '<span class="pending-dot"></span>' : '')).join('') +
       '<div class="sec-title">' + esc(L('side.tools')) + '</div>' +
       item('#/check', 'check', L('check.tile'), nFix ? '<span class="count">' + nFix + '</span>' : '') +
+      extTools().map((t) => item('#/' + t.name, t.name, L(t.label))).join('') +
       item('#/keys', 'keys', L('keys.tile')) + item('#/backups', 'backups', L('bk.h1')) + item('#/all', 'all', L('all.h1'));
   }
 
@@ -267,6 +270,7 @@
     return '<h1>' + esc(L('home.h1')) + '</h1><p class="lede">' + esc(L('home.sub')) + '</p>' +
       '<div class="goals">' + S.goals.map(card).join('') + '</div><div class="tools">' +
       tool('#/check', 'check', L('check.tile'), nFix ? '<span class="badge">' + esc(Ln('check.badge', nFix)) + '</span>' : '') +
+      extTools().map((t) => tool('#/' + t.name, t.name, L(t.label))).join('') +
       tool('#/keys', 'keys', L('keys.tile')) + tool('#/all', 'all', L('all.h1')) + '</div>';
   }
 
@@ -723,6 +727,7 @@
     /** 登记一个视图：{ render, load?(arg), cls?, acts?, input?(e) → 已处理返回 true, foot?() | null } */
     view(name, def) {
       EXT.views[name] = def;
+      if (def.tool && def.tool.icon) ICON[name] = def.tool.icon;
       Object.assign(ACT, def.acts || {});
       if (def.input) EXT.inputs.push(def.input);
     },

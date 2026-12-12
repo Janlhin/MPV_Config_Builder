@@ -106,6 +106,14 @@ h1 { margin: 6px 0 0; font-family: var(--display); font-size: 34px; font-weight:
 .seg button[aria-pressed="true"] { border-color: var(--text); background: var(--text); color: var(--bg); font-weight: 600; }
 .row-label { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; color: var(--text-2); }
 .row-label .btn { flex: none; white-space: nowrap; }
+/* Shader 与预设：链里的一行 / 可添加的一行 */
+.sh-row { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--line); }
+.sh-row:first-child { border-top: 0; }
+.sh-row .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sh-row .txt span, .sh-row .txt code { color: var(--text-2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sh-row .n { width: 22px; color: var(--accent-text); font-family: var(--display); font-weight: 700; }
+.sh-row .cost { color: var(--text-2); font-size: 13px; white-space: nowrap; }
+.choices.two { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
 
 .choices { display: flex; flex-direction: column; gap: 10px; }
 .choice { display: flex; align-items: center; gap: 16px; padding: 16px 18px; text-align: left; width: 100%;
