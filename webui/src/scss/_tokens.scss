@@ -1,0 +1,123 @@
+/* MPV Config Builder · 共用设计令牌（issue #12）
+   两套壳（老页面 style.css / 目标优先 app.css）在这里共享 colour / spacing /
+   typography 的来源；深浅主题各只有一份 Sass map，编译后落成 CSS 变量供 JS 切换。
+   ⚠ 值与迁移前的 CSS 逐字对应，别在这里"顺手调色"——那会改变浏览器检查结果。 */
+
+// ---------- spacing / radius ----------
+$space-1: 4px;
+$space-2: 8px;
+$space-3: 12px;
+$space-4: 16px;
+$space-5: 20px;
+$space-6: 24px;
+$radius-sm: 6px;
+$radius-md: 10px;
+$radius-lg: 14px;
+
+// ---------- typography ----------
+$style-font: 14px/1.55 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+$app-font: 14px/1.45 Inter, "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+$app-mono: '"JetBrains Mono", "Cascadia Mono", Consolas, monospace';
+$app-display: '"Space Grotesk", Bahnschrift, "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif';
+
+// ---------- 老页面主题（style.css） ----------
+$style-dark: (
+  bg: '#0f1115',
+  bg-soft: '#141821',
+  panel: '#171c26',
+  panel-2: '#1d2330',
+  border: '#262d3d',
+  text: '#e8ebf2',
+  muted: '#8d95a8',
+  accent: '#6aa8ff',
+  accent-2: '#7c5cff',
+  ok: '#3ddc84',
+  warn: '#ffb020',
+  danger: '#ff5f6d',
+  radius: '14px',
+  shadow: '0 10px 30px rgba(0, 0, 0, .35)'
+);
+
+$style-light: (
+  bg: '#f4f6fb',
+  bg-soft: '#eaeef7',
+  panel: '#ffffff',
+  panel-2: '#f7f9fe',
+  border: '#dfe4f0',
+  text: '#1a1f2b',
+  // 原 #6b7488 在 #eaeef7 上只有 4.03:1；#5a6377 在两种浅底上都过 5:1。
+  muted: '#5a6377',
+  // 原 #2f6fe4 在浅底上 4.3:1；#2a65d6 在 bg 与白底上都过 4.9:1。
+  accent: '#2a65d6',
+  accent-2: '#6b4df6',
+  shadow: '0 8px 24px rgba(20, 30, 60, .10)'
+);
+
+// ---------- 目标优先界面主题（app.css） ----------
+$app-dark: (
+  bg: '#0A0A0B',
+  bar: '#0A0A0B',
+  panel: '#141416',
+  panel-2: '#1C1C1F',
+  field: '#121214',
+  line: '#2E2E33',
+  line-soft: '#1E1E21',
+  text: '#F4F1EA',
+  text-2: '#D8D4CB',
+  muted: '#A29F98',
+  faint: '#85827A',
+  accent: '#F5B841',
+  accent-ink: '#1A1405',
+  accent-text: '#F5B841',
+  sel-bg: '#1F1A10',
+  chip-bg: '#F5B841',
+  chip-text: '#1A1405',
+  warn-bg: '#3A2614',
+  warn: '#F0A35E',
+  bad-bg: '#3A1E1E',
+  bad: '#FFB4AB',
+  ok-bg: '#1F2A1F',
+  ok-line: '#355A38',
+  ok: '#7CD483',
+  ok-text: '#CFEBD0',
+  add: '#9FE3A6',
+  del: '#FFB4AB',
+  mono: $app-mono,
+  display: $app-display
+);
+
+$app-light: (
+  bg: '#FAF8F4',
+  bar: '#FAF8F4',
+  panel: '#FFFFFF',
+  panel-2: '#F1EEE7',
+  field: '#FFFFFF',
+  line: '#D9D3C7',
+  line-soft: '#ECE8DF',
+  text: '#1B1915',
+  text-2: '#3A362E',
+  muted: '#5E594F',
+  faint: '#6E695E',
+  accent: '#F5B841',
+  accent-ink: '#1A1405',
+  accent-text: '#8A5A00',
+  sel-bg: '#FDF3DC',
+  chip-bg: '#F5B841',
+  chip-text: '#1A1405',
+  warn-bg: '#FCE8D6',
+  warn: '#8A4500',
+  bad-bg: '#FBE3E0',
+  bad: '#A3261B',
+  ok-bg: '#E4F4E5',
+  ok-line: '#A9D3AC',
+  ok: '#217A2B',
+  ok-text: '#1F4D23',
+  add: '#1E7B2C',
+  del: '#A3261B'
+);
+
+@mixin theme-vars($palette) {
+  @each $name, $value in $palette {
+    --#{$name}: #{$value};
+  }
+}
