@@ -122,7 +122,7 @@ them; the last step removes them.
 | --- | --- | --- |
 | `basic.html` | goal pages (`#/goal/*`) | already covered: device / content / priority become goals |
 | `advanced.html` | `#/shaders` | presets, combos, my presets (save / load / delete / export / import), shader chain (add, remove, reorder), local shader catalog, scan folders, vpy scripts (frame interpolation / upscaling) |
-| `expert.html` | `#/all` + `#/uosc` | custom `key=value` layer, profile sections, my groups (tags), uosc settings |
+| `expert.html` | `#/all` + `#/uosc` + `#/raw` | keys not in the database (`#/all`, saved with the other changes), my groups (tags), uosc settings; the free-text custom layer and `[profile]` sections move to `#/raw`, because the merge writer only writes keys |
 | `hell.html` | `#/raw` | pick a file in the target, edit as text with option autocomplete, save with backup |
 | `analyze.html` | `#/report` | per-item report, conflicts, include chain, profiles, add comments (annotate), tidy duplicate blocks, load a file from disk |
 | `keys.html` | `#/keys` | already covered |
@@ -148,7 +148,7 @@ No view talks to the backend except through `api.js`, and all text goes through 
 1. `APPX` registry in `app.js`, no behaviour change. The existing views stay in
    `app.js`: moving them is churn without a fix (AGENTS.md: no drive-by unifying).
 2. `#/shaders`.
-3. `#/all` custom layer + profiles + tags, and `#/uosc`.
+3. `#/all` unlisted keys + my groups, and `#/uosc`.
 4. `#/raw` and `#/report`.
 5. `#/downloads` and `#/guide`.
 6. Remove the old pages, `state.js`, `style.css` and the `i18n-zh2en.js` entries
