@@ -10,7 +10,8 @@
   const { S, L } = A;
 
   // chain / memc 为 null = 没动过（沿用文件里的）；values 是预设带来的其余键
-  const X = { values: {}, chain: null, memc: null, cat: null, presets: [], combos: [], mine: null, dirs: null, other: [], name: '', ask: '' };
+  const X = { values: {}, chain: null, memc: null, cat: null, presets: [], combos: [], mine: null, dirs: null, other: [], name: '', ask: '',
+    vpy: [], fuse: { sel: [], name: '', text: '', warn: [], path: '' } };
 
   const fileChain = () => (S.conf.shaders || []).slice();
   // 读取器把 vf=vapoursynth= 的脚本单独放在 conf.memc（和 shader 放在 conf.shaders 一样）
@@ -19,6 +20,8 @@
   const memc = () => (X.memc === null ? fileMemc() : X.memc);
   const base = (p) => String(p).split(/[\\/]/).pop();
   const nameOf = (p) => { const s = ((X.cat && X.cat.shaders) || []).find((x) => x.path === p); return s ? s.name : base(p); };
+  // vs 目录里的绝对路径 → mpv 的 ~~/vs/ 写法（和选项库、合成脚本一致）
+  const toMpv = (p) => String(p).replace(/^.*[\\/]vs[\\/]/i, '~~/vs/');
   const same = (a, b) => a.join(';').toLowerCase() === b.join(';').toLowerCase();
 
   A.pending(() => {
@@ -36,14 +39,16 @@
   }, () => { X.values = {}; X.chain = null; X.memc = null; });
 
   async function load() {
-    const [cat, presets, combos, mine, dirs, scan] = await Promise.all([
+    const [cat, presets, combos, mine, dirs, scan, vpy] = await Promise.all([
       API.catalog(S.target), API.presets(), API.get('/api/combos?target=' + encodeURIComponent(S.target)),
-      API.userPresets(), API.get('/api/scandirs?target=' + encodeURIComponent(S.target)), API.scan(S.target)]);
+      API.userPresets(), API.get('/api/scandirs?target=' + encodeURIComponent(S.target)), API.scan(S.target),
+      API.get('/api/vpy/list?target=' + encodeURIComponent(S.target))]);
     X.cat = cat && cat.ok ? cat : { shaders: [], memc: [] };
     X.presets = Array.isArray(presets) ? presets : [];
     X.combos = combos && combos.ok ? combos.combos : [];
     X.mine = mine && mine.ok ? mine.presets : [];
     X.dirs = dirs && dirs.ok ? dirs : { standard: [], extra: [] };
+    X.vpy = vpy && vpy.ok ? vpy.scripts || [] : [];
     // 选项库没收录、但扫描目录里确实有的 .glsl（含手动添加的目录）：按文件名列出
     const known = new Set(X.cat.shaders.map((s) => s.path.toLowerCase()));
     X.other = ((scan && scan.ok && scan.shaders) || []).map((f) => (/^[a-z]:|^[\\/]/i.test(f) ? f : '~~/' + f))
@@ -95,7 +100,12 @@
     const add = (s) => '<div class="sh-row"><span class="txt"><b>' + esc(s.name) + '</b><span>' + esc(s.desc || '') + '</span></span>' +
       '<span class="cost">' + esc(L('sh.load', { n: s.load })) + '</span><button type="button" class="btn" data-act="sh-add" data-arg="' + esc(s.path) + '"' +
       (ch.indexOf(s.path) >= 0 ? ' disabled>' + esc(L('sh.inChain')) : '>' + esc(L('sh.add'))) + '</button></div>';
-    const script = (s) => card('sh-memc', s.path, s.name, s.desc || s.path, '', m === s.path);
+    const script = (s) => card('sh-memc', s.path, s.name, s.desc || s.path, '', m.toLowerCase() === s.path.toLowerCase());
+    // 选项库收录的脚本 + vs 目录里其余的 .vpy（含刚合成的）+ 文件里正挂着但两边都没有的那条
+    const known = new Set(X.cat.memc.map((s) => s.path.toLowerCase()));
+    const scripts = X.cat.memc.concat(X.vpy.map((s) => ({ name: s.name, desc: s.role_label, path: toMpv(s.path) }))
+      .filter((s) => !known.has(s.path.toLowerCase()) && known.add(s.path.toLowerCase())));
+    if (m && !known.has(m.toLowerCase())) scripts.push({ name: base(m), desc: m, path: m });
     const pre = X.presets.map((p, i) => card('sh-preset', i, L('sh.c' + (i < 3 ? 0 : 1)) + ' · ' + L('sh.p' + (i % 3)), L('sh.pn' + i), '', false)).join('');
     const combos = X.combos.map((c, i) => card('sh-combo', i, c.name, c.note + (c.missing && c.missing.length ? ' ' + L('sh.missing', { what: c.missing.join(', ') }) : ''), '', false)).join('');
     return A.backLink() + '<h1>' + esc(L('sh.h1')) + '</h1><p class="lede">' + esc(L('sh.sub')) + '</p>' +
@@ -107,9 +117,27 @@
       (X.other.length ? '<div class="sec-title">' + esc(L('sh.otherH')) + '</div><div class="list">' +
         X.other.map((s) => add(Object.assign({ desc: s.path, load: '?' }, s))).join('') + '</div>' : '') +
       '<div class="sec-title">' + esc(L('sh.memcH')) + '</div><p class="muted">' + esc(L('sh.memcSub')) + '</p><div class="choices">' +
-      card('sh-memc', '', L('sh.memcNone'), L('sh.memcNoneD'), '', !m) + X.cat.memc.map(script).join('') + '</div>' +
+      card('sh-memc', '', L('sh.memcNone'), L('sh.memcNoneD'), '', !m) + scripts.map(script).join('') + '</div>' + fuse() +
       '<div class="sec-title">' + esc(L('sh.presetH')) + '</div><div class="choices two">' + pre + '</div>' +
       '<div class="sec-title">' + esc(L('sh.comboH')) + '</div><div class="choices two">' + combos + '</div>' + mine() + dirs();
+  }
+
+  /** 把几个 vpy 脚本合成一个（去交错 + 降噪 + 补帧…），后端按角色排好顺序并校验。 */
+  function fuse() {
+    const list = X.vpy, F = X.fuse;
+    if (list.filter((s) => s.fusable).length < 2) return '';
+    const row = (s) => '<label class="sh-row' + (s.fusable ? '' : ' off') + '"><input type="checkbox" data-fuse="' + esc(s.path) + '"' +
+      (F.sel.indexOf(s.path) >= 0 ? ' checked' : '') + (s.fusable ? '' : ' disabled') + '><span class="txt"><b data-no-i18n>' + esc(s.name) + '</b><span>' +
+      esc(s.fusable ? s.role_label : (s.reason || s.role_label)) + '</span></span></label>';
+    return '<details class="fold"' + (F.sel.length || F.text ? ' open' : '') + '><summary>' + esc(L('sh.fuseH')) + '</summary><p class="muted">' +
+      esc(L('sh.fuseSub')) + '</p><div class="list">' + list.map(row).join('') + '</div>' +
+      '<div class="row-label"><label class="sr" for="fuseName">' + esc(L('sh.fuseName')) + '</label><input id="fuseName" class="search" value="' + esc(F.name) +
+      '" placeholder="' + esc(L('sh.fuseName')) + '" autocomplete="off"><button type="button" class="btn" data-act="fuse-go"' + (F.sel.length > 1 ? '' : ' disabled') + '>' +
+      esc(L('sh.fuseGo')) + '</button></div>' +
+      (F.warn.length ? '<p class="muted">' + F.warn.map(esc).join('<br>') + '</p>' : '') +
+      (F.text ? '<div class="code" data-no-i18n>' + esc(F.text) + '</div>' +
+        (F.path ? '<div class="row-label"><span class="muted" data-no-i18n>' + esc(F.path) + '</span><span class="grow"></span><button type="button" class="btn primary" data-act="fuse-use">' +
+          esc(L('sh.fuseUse')) + '</button></div>' : '') : '') + '</details>';
   }
 
   function mine() {
@@ -144,6 +172,7 @@
   A.view('shaders', {
     load, render, cls: 'page narrow',
     input(e) {
+      if (e.target.id === 'fuseName') { X.fuse.name = e.target.value; return true; }
       if (e.target.id !== 'mineName') return false;
       X.name = e.target.value;
       const b = document.querySelector('[data-act="mine-save"]');
@@ -186,6 +215,17 @@
         if (!r || !r.ok) { A.toast((r && r.detail) || L('error'), { err: true }); return; }
         await load(); A.render();
       },
+      async 'fuse-go'() {
+        const F = X.fuse;
+        const r = await API.post('/api/vpy/fuse', { target: S.target, scripts: F.sel, name: F.name.trim(), write: true, overwrite: false });
+        F.warn = (r && r.warnings) || [];
+        if (!r || !r.ok) { A.render(); A.toast((r && r.detail) || L('error'), { err: true }); return; }
+        F.text = r.text || ''; F.path = r.path || '';
+        const v = await API.get('/api/vpy/list?target=' + encodeURIComponent(S.target));
+        if (v && v.ok) X.vpy = v.scripts || [];
+        A.render(); A.toast(L('sh.fuseDone', { name: base(F.path || r.filename || '') }));
+      },
+      'fuse-use'() { X.memc = toMpv(X.fuse.path); A.render(); },
       'mine-import'() { document.getElementById('mineFile').click(); },
       async 'dir-add'() {
         const p = await pickFolder();
@@ -205,6 +245,14 @@
 
   // 导入：文件内容交给后端校验（规则只在 core/presetfile.py 一份），通过后放进待保存
   document.addEventListener('change', async (e) => {
+    const fp = e.target.dataset && e.target.dataset.fuse;
+    if (fp) {
+      const F = X.fuse;
+      F.sel = e.target.checked ? F.sel.concat([fp]) : F.sel.filter((x) => x !== fp);
+      const b = document.querySelector('[data-act="fuse-go"]');
+      if (b) b.disabled = F.sel.length < 2;
+      return;
+    }
     if (e.target.id !== 'mineFile') return;
     const f = e.target.files && e.target.files[0];
     e.target.value = '';

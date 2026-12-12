@@ -113,6 +113,10 @@ h1 { margin: 6px 0 0; font-family: var(--display); font-size: 34px; font-weight:
 .sh-row .txt span, .sh-row .txt code { color: var(--text-2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sh-row .n { width: 22px; color: var(--accent-text); font-family: var(--display); font-weight: 700; }
 .sh-row .cost { color: var(--text-2); font-size: 13px; white-space: nowrap; }
+.sh-row.off { opacity: .5; }
+.sh-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
+details.fold { margin-top: 10px; border: 1px solid var(--line-soft); border-radius: 12px; padding: 4px 16px 14px; }
+details.fold > summary { cursor: pointer; padding: 10px 0; font-weight: 600; }
 .choices.two { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
 
 .choices { display: flex; flex-direction: column; gap: 10px; }
