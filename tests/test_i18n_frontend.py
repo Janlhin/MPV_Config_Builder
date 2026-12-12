@@ -69,6 +69,12 @@ class I18nTableParityTest(unittest.TestCase):
         self.assertEqual(self.zh["lang.name"], "中文")
         self.assertEqual(self.en["lang.name"], "English")
 
+    def test_chooser_art_label(self):
+        # #13 的静态「模式示意」改成 data-i18n 时用这个键。
+        self.assertEqual(self.zh["index.art.label"], "模式示意")
+        self.assertEqual(self.en["index.art.label"], "Illustration")
+        self.assertEqual(self.de["index.art.label"], "Illustration")
+
 
 class SystemDetectionTest(unittest.TestCase):
     @classmethod

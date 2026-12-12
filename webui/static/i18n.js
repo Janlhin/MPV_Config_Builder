@@ -142,6 +142,11 @@
 
       'index.h1': '选择使用模式',
       'index.sub': '四个模式共用同一套配置逻辑，随时可以来回切换，已勾的选择不会丢',
+      'index.art.label': '模式示意',
+      'index.art.aria.basic': '模式示意：步骤',
+      'index.art.aria.advanced': '模式示意：滑杆',
+      'index.art.aria.expert': '模式示意：网格',
+      'index.art.aria.hell': '模式示意：终端',
 
       'mode.basic.h2': '基础模式',
       'mode.basic.p': '4 个问题，选完就有一套能用的配置',
@@ -919,6 +924,11 @@
 
       'index.h1': 'Choose a mode',
       'index.sub': 'All four modes share the same config logic — switch back and forth any time, your selections are kept',
+      'index.art.label': 'Illustration',
+      'index.art.aria.basic': 'Illustration: steps',
+      'index.art.aria.advanced': 'Illustration: sliders',
+      'index.art.aria.expert': 'Illustration: grid',
+      'index.art.aria.hell': 'Illustration: terminal',
 
       'mode.basic.h2': 'Basic',
       'mode.basic.p': 'Four questions, and you walk away with a working config',
@@ -1744,6 +1754,9 @@
     });
     scope.querySelectorAll('[data-i18n-title]').forEach(function (el) {
       el.title = t(el.getAttribute('data-i18n-title'));
+    });
+    scope.querySelectorAll('[data-i18n-aria-label]').forEach(function (el) {
+      el.setAttribute('aria-label', t(el.getAttribute('data-i18n-aria-label')));
     });
     scope.querySelectorAll('[data-i18n-ph]').forEach(function (el) {
       el.placeholder = t(el.getAttribute('data-i18n-ph'));
