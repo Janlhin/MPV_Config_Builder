@@ -843,7 +843,8 @@ def api_uosc(params):
         data = uosc.load(target)
     data["target"] = str(target) if target else ""
     data["meta"] = uosc.preview_keys()
-    return data
+    from core.uosc_en import localize      # 每行 desc / 每组 label，按请求语言（新界面用）
+    return localize(data)
 
 
 def api_uosc_save(body):
