@@ -228,10 +228,24 @@ The gate (`verify.py layout`) checks the declared directories below against
 | Desktop shell | **Tauri 3.0.0-alpha.6** | `tauri/src-tauri/Cargo.toml`, `Cargo.lock` is the lock |
 | Rust (desktop shell) | **1.89+** | `tauri/src-tauri/Cargo.toml` (`rust-version`) |
 | Shell entry | **PowerShell 7.4+** | `.ps1` files only; `.cmd` / `.bat` are forbidden |
-| Browser / UI | system **WebView2** | no Node.js, no npm build step |
+| Browser / UI | system **WebView2** | shipped app has no Node runtime |
+| Frontend build (dev only) | **TypeScript 5.9.3 / Sass 1.109.0** | pinned in `webui/package.json`; emits classic JS/CSS into `webui/static` |
 
 The desktop shell is intentionally pinned to Tauri 3.0.0-alpha.6 (pre-release);
 upgrade only through a `chore(deps):` commit that records the decision.
+
+Frontend sources live in `webui/src/ts/` and `webui/src/scss/`. Rebuild the
+checked-in files that the browser actually loads with:
+
+```bash
+npm --prefix webui ci
+npm --prefix webui run build
+npm --prefix webui run typecheck
+```
+
+The build emits `api.js`, `state.js`, `app.js`, `style.css` and `app.css` back
+into `webui/static/`, so `webui/server.py` and Tauri `frontendDist` keep working.
+Node/npm are build-time tools only; no runtime dependency is added.
 
 ## Layout
 
@@ -244,7 +258,11 @@ webui/         web UI
   server.py      local server + JSON API (50 endpoints, stdlib only)
   api.py         transport-agnostic dispatch (shared by HTTP and stdio)
   stdio.py       stdio transport: protocol on stdout, logs on stderr
-  static/        9 pages
+  src/ts/         strict TypeScript sources + .d.ts declarations
+  src/scss/       SCSS sources and shared colour/spacing/type tokens
+  package.json    dev-only TypeScript / Sass toolchain (package-lock.json)
+  tsconfig.json   strict tsc config: emits into static/
+  static/        9 pages; JS/CSS here are build outputs, still shipped as-is
 tauri/         Tauri shell (Rust + system WebView2; no installer yet — see packaging doc)
   src-tauri/     Rust side: spawns the backend over stdio, injects the same __MPVCB_INVOKE__,
                  loads webui/static directly (no second copy); `cargo build` then run the exe
