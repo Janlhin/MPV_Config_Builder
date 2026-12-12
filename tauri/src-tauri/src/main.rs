@@ -419,7 +419,7 @@ fn main() {
             tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
-                // 默认入口：目标优先界面（老的模式选择页 index.html 从 ⋯ 菜单进）
+                // 默认入口：目标优先界面（老页面已退役，界面里不再有入口）
                 tauri::WebviewUrl::App(PathBuf::from("app.html")),
             )
             .title("MPV Config Builder")

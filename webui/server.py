@@ -1619,7 +1619,7 @@ class Handler(BaseHTTPRequestHandler):
                 api.Request(path=path, method="GET", query=query)))
 
         if path == "/":
-            # 默认入口是目标优先界面；老的模式选择页仍在 /index.html（docs/engineering/goal-first-ui.md）
+            # 默认入口是目标优先界面；老页面已退役，只能手输 /index.html 等地址打开（docs/engineering/goal-first-ui.md）
             path = "/app.html"
         target = (STATIC / path.lstrip("/")).resolve()
         # 用真正的路径包含判断，不用字符串前缀（/a/static_evil 会骗过 /a/static 的前缀检查）

@@ -434,6 +434,11 @@ pre.conf .v { color: var(--ok); }
 .note.warn { color: var(--warn); }
 .note.danger { color: var(--danger); }
 .actions { display: flex; gap: 8px; margin-top: 14px; }
+.retired-note {
+  margin: 10px auto 0; max-width: 1180px; padding: 9px 14px; border: 1px solid var(--accent, #f5b841);
+  border-radius: 10px; font-size: 13px; color: var(--text, inherit);
+}
+.retired-note a { color: var(--accent, #f5b841); font-weight: 600; }
 .hell-banner {
   border: 1px solid rgba(255, 95, 109, .55); background: rgba(255, 95, 109, .08);
   color: var(--danger); padding: 10px 14px; border-radius: 12px; margin-bottom: 14px; font-size: 13px;
