@@ -29,9 +29,12 @@ Existing mpv configurators hand you a few dozen common options. This one is diff
 | Option descriptions | none or web lookups | **715 built-in Chinese descriptions** (727 raw, 12 dropped with CLI-only options) |
 | Can it write deprecated options | yes | CLI-only options are **filtered on read** (16) and deprecated ones are flagged |
 
-The UI follows your system language on first launch — a Chinese system gets
-Chinese, anything else gets English (the only two languages available). The
-switch in the top bar overrides it, and backend messages follow the UI language too.
+The UI follows your system language on first launch — a German system gets
+German, a Chinese system gets Chinese, anything else gets English. Three
+languages are available (`de`, `zh-CN`, `en`); the top-bar switch cycles
+through them and stores your choice, and backend messages follow the UI
+language too. Option descriptions and bundled document text fall back to
+English in German mode (no full German option/document database yet).
 
 ## Usage
 

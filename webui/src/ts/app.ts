@@ -227,7 +227,10 @@
     pill.hidden = !S.target || S.view === 'start';
     $('targetPath').textContent = S.target ? confPath() : '';
     $('targetPath').title = S.target;
-    $('langBtn').textContent = I18N.lang() === 'en' ? '中文' : 'English';
+    // 三态切换：按钮显示「下一个语言」的名字，德语下也能看懂。
+    const nextLang = I18N.next();
+    $('langBtn').textContent = nextLang === 'zh-CN' ? '中文'
+      : nextLang === 'de' ? 'Deutsch' : 'English';
     $('layoutBtn').textContent = L(panes() ? 'menu.panesOff' : 'menu.panesOn');
   }
 

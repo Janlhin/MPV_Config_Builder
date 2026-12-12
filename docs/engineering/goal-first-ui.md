@@ -98,7 +98,8 @@ changes:
 
 - `body[data-shell="app"]` makes `api.js` install only the Tauri window
   controls and theme — no old top nav, status bar or global search.
-- All text goes through `I18N.t('app.*')`; both tables are in `i18n.js`.
+- All text goes through `I18N.t('app.*')`; zh/en tables are in `i18n.js`,
+  German in `i18n-de.js` (load order documented in `engineering/i18n.md`).
   Option-group names from the database are mapped through `app.grp.*`.
 - No emoji in this page; icons are inline stroke SVG.
 - `app.scss` and `style.scss` share `webui/src/scss/_tokens.scss` (colour,
