@@ -126,16 +126,21 @@
   }
 
   /** 选项的每个键是否都已是这个值，且它要注释掉的键在文件里确实不在。
-   *  glsl-shaders 由 loader 单独放在 conf.shaders 里。 */
+   *  glsl-shaders 由 loader 单独放在 conf.shaders 里，vf=vapoursynth= 的脚本放在 conf.memc。 */
   function matches(o) {
     const keys = Object.keys(o.values);
     if (!keys.length) return false;
     // 「轻度」会注释掉 glsl-shaders：文件里还挂着 shader 时它就不算「正在使用」
-    const gone = (o.disable || []).every((k) => (k === 'glsl-shaders' ? !(S.conf.shaders || []).length : !unq(S.conf.values[k])));
+    const gone = (o.disable || []).every((k) => (k === 'glsl-shaders' ? !(S.conf.shaders || []).length
+      : k === 'vf' ? !S.conf.memc && !unq(S.conf.values.vf) : !unq(S.conf.values[k])));
     return gone && keys.every((k) => {
       if (k === 'glsl-shaders') {
         const want = unq(o.values[k]).split(/[;,]/).filter(Boolean).join(';').toLowerCase();
         return want === (S.conf.shaders || []).join(';').toLowerCase();
+      }
+      if (k === 'vf' && S.conf.memc) {
+        const m = /vapoursynth="?([^"]+)"?/.exec(unq(o.values.vf));
+        return !!m && m[1].toLowerCase() === unq(S.conf.memc).toLowerCase();
       }
       return unq(S.conf.values[k]) === unq(o.values[k]);
     });
