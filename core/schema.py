@@ -727,6 +727,12 @@ LIST_OPTION_KEYS = frozenset({
 })
 
 
+# 滤镜链选项：参数可以自带引号（vf = vapoursynth="~~/vs/x.vpy"），整串不能再套一层
+FILTER_OPTION_KEYS = frozenset({
+    "vf", "vf-add", "vf-append", "vf-pre", "af", "af-add", "af-append", "af-pre",
+})
+
+
 def format_option_value(key, value):
     """把值格式化成能安全写进 mpv.conf 的样子（该加引号就加）。
 
@@ -738,6 +744,8 @@ def format_option_value(key, value):
     v = str(value).strip()
     if v.startswith('"') and v.endswith('"') and len(v) >= 2:
         return v                        # 已经带引号，别套两层
+    if key in FILTER_OPTION_KEYS and '="' in v and v.count('"') % 2 == 0:
+        return v                        # 滤镜参数自己带了引号（见 pitfalls.md）
     if key in LIST_OPTION_KEYS or needs_quotes(v):
         return f'"{v}"'
     return v
