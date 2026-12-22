@@ -117,6 +117,7 @@ h1 { margin: 6px 0 0; font-family: var(--display); font-size: 34px; font-weight:
 .sh-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
 details.fold { margin-top: 10px; border: 1px solid var(--line-soft); border-radius: 12px; padding: 4px 16px 14px; }
 details.fold > summary { cursor: pointer; padding: 10px 0; font-weight: 600; }
+.opt-row .tag-sel { width: auto; min-width: 0; max-width: 130px; color: var(--text-2); }
 .choices.two { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
 
 .choices { display: flex; flex-direction: column; gap: 10px; }
