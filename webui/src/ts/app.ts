@@ -70,12 +70,18 @@
     custom: {},                              // 「全部设置」里改的键
     fixed: {},                               // 体检里点了「修复」的规则 id
     lastBackup: null,
-    all: { q: '', group: '', items: [], groups: [], total: 0, timer: null },
+    all: { q: '', group: '', items: [], groups: [], total: 0, timer: null,
+      tags: null, tag: '', every: null, newKey: '', newVal: '' },   // tags：我的分组（键 → 分组 id）
     check: null,
     keys: null, keyEdits: {}, capture: null, clash: null,
     backups: null, openBk: null, confirmBk: null, bkText: {},
     candidates: [], pick: '', picking: false
   };
+
+  // 扩展视图（app-*.js）的登记处：路由、待保存改动、保存后清理。设计见 goal-first-ui.md「Full rebuild」
+  const EXT: Record<string, any> = { views: {}, pend: [], saved: [], inputs: [] };
+  // 有 tool 的扩展视图出现在主页工具行和双栏侧栏里
+  const extTools = () => Object.keys(EXT.views).filter((n) => EXT.views[n].tool).map((n) => Object.assign({ name: n }, EXT.views[n].tool));
 
   const store = {
     get() { try { return JSON.parse(localStorage.getItem('mpvcb') || '{}'); } catch (e) { return {}; } },
@@ -106,6 +112,13 @@
       f.disable.forEach((k?: any) => disable.add(k));
     });
     Object.keys(S.custom).forEach((k?: any) => { count++; values[k] = S.custom[k]; });
+    EXT.pend.forEach((fn?: any) => {
+      const x = fn();
+      if (!x || !x.count) return;
+      count += x.count;
+      Object.assign(values, x.values || {});
+      (x.disable || []).forEach((k?: any) => disable.add(k));
+    });
     Object.keys(values).forEach((k?: any) => disable.delete(k));
     return { values, disable: Array.from(disable), count };
   }
@@ -116,16 +129,21 @@
   }
 
   /** 选项的每个键是否都已是这个值，且它要注释掉的键在文件里确实不在。
-   *  glsl-shaders 由 loader 单独放在 conf.shaders 里。 */
+   *  glsl-shaders 由 loader 单独放在 conf.shaders 里，vf=vapoursynth= 的脚本放在 conf.memc。 */
   function matches(o?: any) {
     const keys = Object.keys(o.values);
     if (!keys.length) return false;
     // 「轻度」会注释掉 glsl-shaders：文件里还挂着 shader 时它就不算「正在使用」
-    const gone = (o.disable || []).every((k?: any) => (k === 'glsl-shaders' ? !(S.conf.shaders || []).length : !unq(S.conf.values[k])));
+    const gone = (o.disable || []).every((k?: any) => (k === 'glsl-shaders' ? !(S.conf.shaders || []).length
+      : k === 'vf' ? !S.conf.memc && !unq(S.conf.values.vf) : !unq(S.conf.values[k])));
     return gone && keys.every((k?: any) => {
       if (k === 'glsl-shaders') {
         const want = unq(o.values[k]).split(/[;,]/).filter(Boolean).join(';').toLowerCase();
         return want === (S.conf.shaders || []).join(';').toLowerCase();
+      }
+      if (k === 'vf' && S.conf.memc) {
+        const m = /vapoursynth="?([^"]+)"?/.exec(unq(o.values.vf));
+        return !!m && m[1].toLowerCase() === unq(S.conf.memc).toLowerCase();
       }
       return unq(S.conf.values[k]) === unq(o.values[k]);
     });
@@ -166,22 +184,27 @@
     S.arg = decodeURIComponent(h[1] || '');
     closeMenu();
     if (!panes()) closeDrawer();               // 双栏里 mpv.conf 是停靠的一栏，切页不收起
-    if (!S.target && S.view !== 'start') { location.hash = '#/start'; return; }
+    const ext = EXT.views[S.view];
+    if (!S.target && S.view !== 'start' && !(ext && ext.noTarget)) { location.hash = '#/start'; return; }
     // 双栏没有单独的主页：侧栏已经列出全部目标，直接打开第一个
     if (panes() && S.view === 'home') { location.replace('#/goal/' + (S.goals[0] ? S.goals[0].id : 'sharp')); return; }
-    if (S.view === 'all' && !S.all.items.length) await loadAll();
+    if (S.view === 'all' && (!S.all.items.length || !S.all.tags)) await loadAll();
     if (S.view === 'check') await loadCheck();
     if (S.view === 'keys' && !S.keys) await loadKeys();
     if (S.view === 'backups') await loadBackups();
+    if (ext && ext.load) await ext.load(S.arg);
     render(true);
   }
 
   /* ------------------------------------------------------------- 渲染 */
   function render(fresh?: any) {
-    const views = { start: viewStart, home: viewHome, goal: viewGoal, all: viewAll, check: viewCheck, keys: viewKeys, backups: viewBackups };
+    const views: Record<string, any> = { start: viewStart, home: viewHome, goal: viewGoal, all: viewAll, check: viewCheck, keys: viewKeys, backups: viewBackups };
     const main = $('main');
-    const cls = ({ start: 'page', home: 'page home', goal: 'page goal', all: 'page narrow wide' } as Record<string, any>)[S.view] || ((views as Record<string, any>)[S.view] ? 'page narrow' : 'page home');
-    main.innerHTML = '<div class="' + cls + (fresh ? ' page-in' : '') + '">' + ((views as Record<string, any>)[S.view] || viewHome)() + '</div>';
+    const ext = EXT.views[S.view];
+    if (ext) views[S.view] = ext.render;
+    const cls = ({ start: 'page', home: 'page home', goal: 'page goal', all: 'page narrow wide' } as Record<string, any>)[S.view] ||
+      (ext && ext.cls) || (views[S.view] ? 'page narrow' : 'page home');
+    main.innerHTML = '<div class="' + cls + (fresh ? ' page-in' : '') + '">' + (views[S.view] || viewHome)() + '</div>';
     if (fresh) main.scrollTop = 0;
     renderFoot();
     renderTop();
@@ -204,6 +227,7 @@
       S.goals.map((g?: any) => item('#/goal/' + g.id, g.id, g.title, picked(g) ? '<span class="pending-dot"></span>' : '')).join('') +
       '<div class="sec-title">' + esc(L('side.tools')) + '</div>' +
       item('#/check', 'check', L('check.tile'), nFix ? '<span class="count">' + nFix + '</span>' : '') +
+      extTools().map((t?: any) => item('#/' + t.name, t.name, L(t.label))).join('') +
       item('#/keys', 'keys', L('keys.tile')) + item('#/backups', 'backups', L('bk.h1')) + item('#/all', 'all', L('all.h1'));
   }
 
@@ -250,6 +274,7 @@
     return '<h1>' + esc(L('home.h1')) + '</h1><p class="lede">' + esc(L('home.sub')) + '</p>' +
       '<div class="goals">' + S.goals.map(card).join('') + '</div><div class="tools">' +
       tool('#/check', 'check', L('check.tile'), nFix ? '<span class="badge">' + esc(Ln('check.badge', nFix)) + '</span>' : '') +
+      extTools().map((t?: any) => tool('#/' + t.name, t.name, L(t.label))).join('') +
       tool('#/keys', 'keys', L('keys.tile')) + tool('#/all', 'all', L('all.h1')) + '</div>';
   }
 
@@ -277,6 +302,24 @@
 
   /* ---- 全部设置：后端 813 项选项库，按需分页搜索 ---- */
   async function loadAll() {
+    if (!S.all.tags) { const t = await API.get('/api/tags'); S.all.tags = t && t.ok ? t.tags || {} : {}; }
+    if (S.all.tag) {
+      // 我的分组按键筛：选项库一次最多给 300 条，拉齐一次缓存起来，本地筛
+      if (!S.all.every) {
+        S.all.every = [];
+        for (let off = 0; ; off += 300) {
+          const p = await API.dbOptions({ offset: off, limit: 300 });
+          if (!p || !p.ok) break;
+          S.all.every = S.all.every.concat(p.items || []);
+          if (S.all.every.length >= (p.total || 0) || !(p.items || []).length) break;
+        }
+      }
+      const q = S.all.q.toLowerCase();
+      S.all.items = S.all.every.filter((it?: any) => S.all.tags[it.key] === S.all.tag &&
+        (!q || (it.key + ' ' + (it.label || '') + ' ' + (it.desc || '')).toLowerCase().indexOf(q) >= 0));
+      S.all.total = S.all.items.length;
+      return;
+    }
     const r = await API.dbOptions({ q: S.all.q, group: S.all.group, offset: 0, limit: 60 });
     if (r && r.ok) { S.all.items = r.items || []; S.all.groups = r.groups || []; S.all.total = r.total || 0; }
   }
@@ -286,8 +329,28 @@
       '<label class="sr" for="allQ">' + esc(L('all.search')) + '</label>' +
       '<input id="allQ" class="search" type="search" value="' + esc(S.all.q) + '" placeholder="' + esc(L('all.ph')) + '" autocomplete="off">' +
       '<div class="chips">' + [''].concat(S.all.groups).map((g?: any) =>
-        '<button type="button" data-act="group" data-arg="' + esc(g) + '" aria-pressed="' + (S.all.group === g) + '">' + esc(g ? grp(g) : L('all.every')) + '</button>').join('') +
-      '</div><div id="allList">' + allList() + '</div>';
+        '<button type="button" data-act="group" data-arg="' + esc(g) + '" aria-pressed="' + (!S.all.tag && S.all.group === g) + '">' + esc(g ? grp(g) : L('all.every')) + '</button>').join('') +
+      '</div><div class="chips"><span class="muted">' + esc(L('all.mine')) + '</span>' + TAGS.map((t?: any) => {
+        const n = Object.keys(S.all.tags || {}).filter((k?: any) => S.all.tags[k] === t).length;
+        return '<button type="button" data-act="tag" data-arg="' + t + '" aria-pressed="' + (S.all.tag === t) + '">' + esc(L('tag.' + t)) +
+          (n ? ' <b>' + n + '</b>' : '') + '</button>';
+      }).join('') + '</div>' + addRow() + '<div id="allList">' + allList() + '</div>';
+  }
+
+  // 我的分组：固定四组（后端 /api/tags 只认这四个 id）
+  const TAGS = ['common', 'quality', 'performance', 'subtitle'];
+
+  /** 选项库里没有的键：自己填键和值，和其它改动一起保存（旧版完全体的「单条写入」）。 */
+  function addRow() {
+    // 当前列表里看不到的改动都列在这里，免得改了却找不到、也删不掉
+    const extra = Object.keys(S.custom).filter((k?: any) => !S.all.items.some((it?: any) => it.key === k));
+    return '<details class="fold"' + (extra.length ? ' open' : '') + '><summary>' + esc(L('all.addH')) + '</summary><p class="muted">' + esc(L('all.addSub')) + '</p>' +
+      extra.map((k?: any) => '<div class="sh-row"><span class="txt"><code data-no-i18n>' + esc(k + ' = ' + S.custom[k]) + '</code></span>' +
+        '<button type="button" class="ghost" data-act="all-unadd" data-arg="' + esc(k) + '">' + esc(L('sh.remove')) + '</button></div>').join('') +
+      '<div class="row-label"><label class="sr" for="allNewKey">' + esc(L('all.addKey')) + '</label><input id="allNewKey" class="search" placeholder="' +
+      esc(L('all.addKey')) + '" value="' + esc(S.all.newKey) + '" autocomplete="off" spellcheck="false"><label class="sr" for="allNewVal">' + esc(L('all.addVal')) +
+      '</label><input id="allNewVal" class="search" placeholder="' + esc(L('all.addVal')) + '" value="' + esc(S.all.newVal) + '" autocomplete="off" spellcheck="false">' +
+      '<button type="button" class="btn" data-act="all-add">' + esc(L('all.add')) + '</button></div></details>';
   }
 
   function allList() {
@@ -307,8 +370,12 @@
         ctl = '<input id="' + esc(id) + '" data-key="' + esc(key) + '" value="' + esc(cur) + '" placeholder="' + esc(it.default || L('all.default')) + '">';
       }
       const name = it.label && it.label !== key ? it.label : key;
+      const tag = (S.all.tags || {})[key] || '';
+      const tagSel = '<label class="sr" for="tag-' + esc(key) + '">' + esc(L('all.tagFor', { name })) + '</label><select class="tag-sel" id="tag-' + esc(key) +
+        '" data-tag-key="' + esc(key) + '"><option value="">' + esc(L('all.noTag')) + '</option>' +
+        TAGS.map((t?: any) => '<option value="' + t + '"' + (t === tag ? ' selected' : '') + '>' + esc(L('tag.' + t)) + '</option>').join('') + '</select>';
       return '<div class="opt-row' + (changed ? ' changed' : '') + '"><div class="txt"><b>' + esc(name) + (name !== key ? '<code data-no-i18n>' + esc(key) + '</code>' : '') + '</b><span>' +
-        esc(String(it.desc || '').replace(/。/g, ' ')) + '</span></div><label class="sr" for="' + esc(id) + '">' + esc(name) + '</label>' + ctl + '</div>';
+        esc(String(it.desc || '').replace(/。/g, ' ')) + '</span></div><label class="sr" for="' + esc(id) + '">' + esc(name) + '</label>' + ctl + tagSel + '</div>';
     };
     return '<div class="list">' + S.all.items.map(row).join('') + '</div><p class="foot-note">' +
       esc(L('all.count', { n: S.all.items.length, total: S.all.total })) + '</p>';
@@ -342,7 +409,7 @@
     };
     return backLink() + '<h1>' + esc(head) + '</h1><p class="lede">' + esc(L('check.sub')) + '</p>' +
       '<div class="choices">' + items.map(card).join('') + '</div>' +
-      '<p class="foot-note">' + esc(L('check.experts')) + ' <a href="analyze.html">' + esc(L('check.expertsLink')) + '</a></p>';
+      '<p class="foot-note">' + esc(L('check.experts')) + ' <a href="#/report">' + esc(L('check.expertsLink')) + '</a></p>';
   }
 
   /* ---- 快捷键 ---- */
@@ -475,13 +542,15 @@
       (S.picking ? '<p class="muted" role="status">' + esc(L('start.picking')) + '</p>' : '') +
       '<div class="row-label"><button type="button" class="btn primary" data-act="start-go"' + (S.pick ? '' : ' disabled') + '>' + esc(L('start.go')) + '</button>' +
       '<span class="muted">' + esc(L('start.later')) + '</span></div>' +
-      '<p class="foot-note">' + esc(L('start.noMpv')) + ' <a href="downloads.html">' + esc(L('start.getLazy')) + '</a></p>';
+      '<p class="foot-note">' + esc(L('start.noMpv')) + ' <a href="#/downloads">' + esc(L('start.getLazy')) + '</a></p>';
   }
 
   /* ------------------------------------------------------------- 底栏 / 抽屉 / 提示 */
   function renderFoot() {
     const foot = $('foot');
     if (S.view === 'start' || S.view === 'backups') { foot.innerHTML = ''; return; }
+    const ext = EXT.views[S.view];
+    if (ext && ext.foot !== undefined) { foot.innerHTML = ext.foot ? ext.foot() : ''; return; }
     if (S.view === 'keys') {
       const n = Object.keys(S.keyEdits).filter((i?: any) => S.keyEdits[i] !== keyRows()[i].key).length;
       foot.innerHTML = '<span' + (n ? '' : ' class="muted"') + '>' + esc(n ? Ln('keys.changed', n) : L('noChanges')) + '</span><span class="grow"></span>' +
@@ -537,6 +606,7 @@
     if (!r || !r.ok) { toast((r && r.detail) || L('error'), { err: true }); return; }
     S.lastBackup = (r.backups || [])[0] || null;
     S.sel = {}; S.custom = {}; S.fixed = {};
+    EXT.saved.forEach((fn?: any) => fn());
     closeDrawer();
     await loadConf();
     if (S.view === 'check') await loadCheck();
@@ -572,7 +642,16 @@
     pick(arg?: any) { const [g, o] = arg.split(':'); S.sel[g] = o; render(); },
     async content(arg?: any) { S.content = arg; await loadGoals(); render(); },
     fix(arg?: any) { S.fixed[arg] = true; render(); },
-    async group(arg?: any) { S.all.group = arg; await loadAll(); render(); },
+    async group(arg?: any) { S.all.group = arg; S.all.tag = ''; await loadAll(); render(); },
+    async tag(arg?: any) { S.all.tag = S.all.tag === arg ? '' : arg; await loadAll(); render(); },
+    'all-add'() {
+      const k = S.all.newKey.trim().replace(/^--/, ''), v = S.all.newVal.trim();
+      if (!/^[a-z0-9][a-z0-9-]*$/i.test(k)) { toast(L('all.badKey'), { err: true }); return; }
+      S.custom[k] = v || 'yes';
+      S.all.newKey = ''; S.all.newVal = '';
+      render();
+    },
+    'all-unadd'(k?: any) { delete S.custom[k]; render(); },
     drawer() { if ($('drawer').hidden) openDrawer(); else closeDrawer(); },
     'drawer-close': closeDrawer,
     save, undo,
@@ -629,10 +708,13 @@
 
   document.addEventListener('input', (e?: any) => {
     const t = e.target;
+    if (EXT.inputs.some((fn?: any) => fn(e))) return;
     if (t.id === 'allQ') {
       S.all.q = t.value;
       clearTimeout(S.all.timer);
       S.all.timer = setTimeout(async () => { await loadAll(); $('allList').innerHTML = allList(); }, 200);
+    } else if (t.id === 'allNewKey' || t.id === 'allNewVal') {
+      S.all[t.id === 'allNewKey' ? 'newKey' : 'newVal'] = t.value;
     } else if (t.id === 'keysQ') {
       S.keysQ = t.value;
       const list = document.createElement('div');
@@ -646,7 +728,18 @@
     }
   });
 
-  document.addEventListener('change', (e?: any) => {
+  document.addEventListener('change', async (e?: any) => {
+    const tk = e.target.dataset && e.target.dataset.tagKey;
+    if (tk) {                                   // 我的分组：立刻存（存在本机设置里，不碰 mpv.conf）
+      const tags = Object.assign({}, S.all.tags);
+      if (e.target.value) tags[tk] = e.target.value; else delete tags[tk];
+      const r = await API.post('/api/tags/save', { tags });
+      if (!r || !r.ok) { toast((r && r.detail) || L('error'), { err: true }); return; }
+      S.all.tags = r.tags || tags;
+      if (S.all.tag) await loadAll();
+      render();
+      return;
+    }
     const key = e.target.dataset && e.target.dataset.key;
     if (!key) return;
     const v = e.target.value.trim();
@@ -696,5 +789,19 @@
     if (t) await setTarget(t); else await loadGoals();
     await route();
   }
-  boot();
+  window.APPX = {
+    S, L, Ln, $, svg, grp, unq, sep, confPath, store, when, backLink,
+    render, renderFoot, toast, loadConf, setTarget,
+    /** 登记一个视图：{ render, load?(arg), cls?, acts?, input?(e) → 已处理返回 true, foot?() | null } */
+    view(name: string, def: any) {
+      EXT.views[name] = def;
+      if (def.tool && def.tool.icon) ICON[name] = def.tool.icon;
+      Object.assign(ACT, def.acts || {});
+      if (def.input) EXT.inputs.push(def.input);
+    },
+    /** 登记待保存改动：fn() → { values, disable, count }；onSaved 在保存成功后清空它 */
+    pending(fn: any, onSaved?: any) { EXT.pend.push(fn); if (onSaved) EXT.saved.push(onSaved); }
+  };
+  // app-*.js 在本文件之后同步载入；DOMContentLoaded 时它们都已登记好
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { boot(); }); else boot();
 })();

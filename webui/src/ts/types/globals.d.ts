@@ -15,6 +15,7 @@ interface Window {
   __MPVCB_INVOKE__?: InvokeBridge;
   __TAURI_INTERNALS__?: TauriInternals;
   MPVCB: MpvcBridge;
+  APPX?: any;
   __copied?: unknown;
   __infoClicked?: unknown;
 }

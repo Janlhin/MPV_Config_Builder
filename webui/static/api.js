@@ -1130,6 +1130,31 @@ function initTauriChrome() {
     });
     (bar || document.body).appendChild(controls);
 }
+/** 老页面已退役（docs/engineering/goal-first-ui.md「Order」第 6 步）：页顶一条提示 + 去新界面的链接。
+    一处挂给全部九个老页面；文字用 textContent 写，切语言时跟着换。 */
+function initRetiredNotice() {
+    if (!document.body || document.getElementById('retiredNote'))
+        return;
+    const box = document.createElement('div');
+    box.id = 'retiredNote';
+    box.className = 'retired-note';
+    box.setAttribute('role', 'note');
+    const text = document.createElement('span');
+    const link = document.createElement('a');
+    link.href = 'app.html';
+    const fill = () => {
+        text.textContent = window.I18N ? I18N.t('retired.note') : '';
+        link.textContent = window.I18N ? I18N.t('retired.open') : 'app.html';
+    };
+    fill();
+    box.append(text, ' ', link);
+    const top = document.querySelector('.topbar');
+    if (top && top.parentNode)
+        top.parentNode.insertBefore(box, top.nextSibling);
+    else
+        document.body.insertBefore(box, document.body.firstChild);
+    document.addEventListener('i18n:change', fill);
+}
 function bootUI() {
     initTauriChrome();
     // 目标优先界面（app.html）自带顶栏、菜单与底栏：只要窗口按钮与主题，
@@ -1138,6 +1163,7 @@ function bootUI() {
         initTheme();
         return;
     }
+    initRetiredNotice();
     initTopbarNav();
     initGlobalSearch();
     initTheme();
