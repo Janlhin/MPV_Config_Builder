@@ -157,3 +157,7 @@ No view talks to the backend except through `api.js`, and all text goes through 
 ## Known gaps
 
 - Old pages are still needed for the features in the table above until step 6.
+- `#/report`: line comments from "Add a comment to every line" come from `core/notes.py`, which is Chinese only,
+  so they are written in Chinese in both languages.
+- `#/report`: a few analyzer issues repeat a checkup rule in other words (e.g. interpolation without `tscale`).
+  The old page showed both as well; merging them would change `core/report.py` output and needs its own change.
