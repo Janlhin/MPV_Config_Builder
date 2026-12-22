@@ -184,14 +184,14 @@
     S.arg = decodeURIComponent(h[1] || '');
     closeMenu();
     if (!panes()) closeDrawer();               // 双栏里 mpv.conf 是停靠的一栏，切页不收起
-    if (!S.target && S.view !== 'start') { location.hash = '#/start'; return; }
+    const ext = EXT.views[S.view];
+    if (!S.target && S.view !== 'start' && !(ext && ext.noTarget)) { location.hash = '#/start'; return; }
     // 双栏没有单独的主页：侧栏已经列出全部目标，直接打开第一个
     if (panes() && S.view === 'home') { location.replace('#/goal/' + (S.goals[0] ? S.goals[0].id : 'sharp')); return; }
     if (S.view === 'all' && (!S.all.items.length || !S.all.tags)) await loadAll();
     if (S.view === 'check') await loadCheck();
     if (S.view === 'keys' && !S.keys) await loadKeys();
     if (S.view === 'backups') await loadBackups();
-    const ext = EXT.views[S.view];
     if (ext && ext.load) await ext.load(S.arg);
     render(true);
   }
@@ -539,7 +539,7 @@
       (S.picking ? '<p class="muted" role="status">' + esc(L('start.picking')) + '</p>' : '') +
       '<div class="row-label"><button type="button" class="btn primary" data-act="start-go"' + (S.pick ? '' : ' disabled') + '>' + esc(L('start.go')) + '</button>' +
       '<span class="muted">' + esc(L('start.later')) + '</span></div>' +
-      '<p class="foot-note">' + esc(L('start.noMpv')) + ' <a href="downloads.html">' + esc(L('start.getLazy')) + '</a></p>';
+      '<p class="foot-note">' + esc(L('start.noMpv')) + ' <a href="#/downloads">' + esc(L('start.getLazy')) + '</a></p>';
   }
 
   /* ------------------------------------------------------------- 底栏 / 抽屉 / 提示 */
@@ -788,7 +788,7 @@
   }
   window.APPX = {
     S, L, Ln, $, svg, grp, unq, sep, confPath, store, when, backLink,
-    render, renderFoot, toast, loadConf, pending,
+    render, renderFoot, toast, loadConf, pending, setTarget,
     /** 登记一个视图：{ render, load?(arg), cls?, acts?, input?(e) → 已处理返回 true, foot?() | null } */
     view(name, def) {
       EXT.views[name] = def;

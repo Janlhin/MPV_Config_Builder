@@ -136,7 +136,9 @@ them; the last step removes them.
 drawer, footer, toast. Each new view is its own file (`app-<view>.js`, loaded
 after `app.js`) and registers through `window.APPX`:
 
-- `APPX.view(name, { render, load, cls, acts, input })` adds a route.
+- `APPX.view(name, { render, load, cls, acts, input, foot, tool, noTarget })` adds a route.
+  `noTarget: true` lets it open before a folder is chosen (`#/downloads`, `#/guide`: both are
+  reachable from the start screen, where there is no folder yet).
 - `APPX.pending(fn)` adds unsaved changes (values / disable / count) that go
   through the same save and undo as the goals. Views that write other files
   (`#/raw`, `#/keys`, `#/uosc`) keep their own save, as the old pages did.
