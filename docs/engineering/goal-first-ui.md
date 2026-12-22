@@ -82,14 +82,32 @@ changes:
   one (keys it comments out are marked as such).
 - The mpv.conf diff docks as a right-hand column instead of covering the page.
 
+## Tier mapping (issue #12)
+
+- **Simple mode** = the B layout from PR #8: cinema entry, four goal cards
+  with before/after illustrations, secondary pills, one bottom Save + Undo.
+- **Advanced mode** = the C layout from PR #9: optional sidebar, "What this
+  writes" and a docked mpv.conf diff. Off by default; `mpvcb.layout = "panes"`
+  remembers the choice.
+- **Full mode** keeps `expert.html`; **Hell mode** keeps `hell.html`.
+  Neither page is visually restyled here.
+- The mode chooser itself is restyled separately by #13, and German is added
+  separately by #14.
+
 ## Conventions
 
 - `body[data-shell="app"]` makes `api.js` install only the Tauri window
   controls and theme — no old top nav, status bar or global search.
-- All text goes through `I18N.t('app.*')`; both tables are in `i18n.js`.
+- All text goes through `I18N.t('app.*')`; zh/en tables are in `i18n.js`,
+  German in `i18n-de.js` (load order documented in `engineering/i18n.md`).
   Option-group names from the database are mapped through `app.grp.*`.
 - No emoji in this page; icons are inline stroke SVG.
-- `app.css` is independent of `style.css`, so the old pages are unaffected.
+- `app.scss` and `style.scss` share `webui/src/scss/_tokens.scss` (colour,
+  spacing, typography, one dark/light source); the emitted `app.css` and
+  `style.css` stay independent at runtime, so old pages are unaffected.
+- `api.ts` / `state.ts` / `app.ts` compile to the classic-script filenames in
+  `webui/static/`; `.d.ts` files under `webui/src/ts/types/` declare I18N keys,
+  the API transport, the Tauri invoke bridge and DOM hooks.
 
 ## Folder picker
 

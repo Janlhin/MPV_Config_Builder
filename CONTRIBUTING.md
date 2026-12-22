@@ -2,7 +2,8 @@
 
 This is a Windows desktop tool: Python 3.13 (standard library only) backend,
 Tauri shell, static WebView2 frontend. There is **no** `pip install` step for
-the runtime and no Node/npm build step for the UI.
+the runtime. Node/npm are build-time tools for the frontend sources only;
+the shipped app still loads plain JS/CSS from `webui/static/` with no Node runtime.
 
 ## Quick start
 
@@ -32,6 +33,15 @@ python -m coverage report --fail-under=75
 rules are a follow-up. `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`
 and `cargo test` live under `tauri/src-tauri/`.
 
+Frontend sources are TypeScript (`webui/src/ts/`) and SCSS (`webui/src/scss/`).
+After editing either, rebuild the checked-in outputs and typecheck before committing:
+
+```powershell
+npm --prefix webui ci
+npm --prefix webui run build
+npm --prefix webui run typecheck
+```
+
 ## Before you open a PR
 
 ```powershell
@@ -46,7 +56,7 @@ consistency, release files and browser UI behavior.
 ## Where things live
 
 - `core/` — UI-agnostic logic, parsers, writers, option database.
-- `webui/` — local HTTP/stdio server and static pages.
+- `webui/` — local HTTP/stdio server, strict TS/SCSS sources and emitted static pages.
 - `tauri/` — desktop shell; it loads `webui/static` directly, no duplicate copy.
 - `tools/` — `build.py`, `verify.py`, `translate_docs.py`, `gen_compliance.py`, `uidriver.py`.
 - `requirements-dev.txt` — pinned Ruff / pytest / coverage; development only.

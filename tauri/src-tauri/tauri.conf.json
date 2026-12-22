@@ -17,6 +17,12 @@
     "targets": [
       "nsis"
     ],
+    "windows": {
+      "nsis": {
+        "languages": ["English", "SimpChinese", "German"],
+        "displayLanguageSelector": false
+      }
+    },
     "resources": [
       "backend"
     ],

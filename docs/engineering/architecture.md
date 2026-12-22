@@ -9,7 +9,7 @@ Tauri shell (Rust + system WebView2)
 Python backend (3.13, standard library only)
         │  HTTP in browser mode, stdio in the desktop shell
         ▼
-webui/static (classic scripts, no Node/npm build step)
+webui/src/{ts,scss} --build--> webui/static (classic scripts + CSS)
         │
         ├── core/      UI-agnostic logic, file parsing/writing, option database
         ├── data/      bundled option/keybinding/command data
@@ -38,9 +38,10 @@ accident.
   endpoints should not add more of that coupling.
 - `webui/static/state.js` still exposes one global `APP`; new writes go through
   `patch(partial)`.
-- The frontend has no build step. That keeps the runtime dependency-free, but
-  it also means type checking and module boundaries need explicit tooling
-  (planned in the quality track), not a compiler.
+- The frontend has a **build-time-only** step: `npm --prefix webui run build`
+  compiles strict TypeScript to classic scripts and SCSS to CSS, both emitted
+  back into `webui/static`. The runtime stays Node-free and stdlib-only; the
+  emitted files are checked in so a clean checkout needs no build to launch.
 - Tauri is pinned to `3.0.0-alpha.6`. The Rust backend migration is sealed;
   do not unseal it as a side effect of a docs or packaging change.
 

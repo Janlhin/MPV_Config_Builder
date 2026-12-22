@@ -1335,7 +1335,9 @@ def api_guide(params):
         return {"ok": False, "detail": f"没有这份文档：{key}",
                 "docs": [{"id": k, "name": v} for k, v in DOCS.items()]}
     name = DOCS[key]
-    if lang.startswith("en"):
+    # 德语没有独立文档正文：与英文一样回退到 user/en/（界面德语、正文英文，
+    # 见 docs/engineering/i18n.md），绝不让中文正文混进德语界面。
+    if lang.startswith("en") or lang.startswith("de"):
         en_name = DOCS_EN.get(key)
         if en_name and (DOCS_DIR / en_name).is_file():
             name = en_name

@@ -214,8 +214,8 @@ def dispatch(req):
     注释里标了"为什么要保持"。改动这里之前先看模块 docstring。
     """
     # T14：语言上下文。前端（两种传输）每个请求都带 lang（GET 走 query、
-    # POST 走 body.lang）；没带 = 中文，同时把线程上可能残留的上一请求
-    # 语言清掉（ThreadingHTTPServer 会复用线程）。
+    # POST 走 body.lang）；zh / en / de 均接受，没带 = 中文，同时把线程上
+    # 可能残留的上一请求语言清掉（ThreadingHTTPServer 会复用线程）。
     _lang = None
     if isinstance(req.query, dict):
         _lang = req.query.get("lang")

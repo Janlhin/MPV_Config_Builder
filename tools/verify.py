@@ -982,30 +982,35 @@ def cmd_i18n():
 
     # ---------- 静态半：键集合与占位符，纯 Python 判定 ----------
     src = (ROOT / "webui" / "static" / "i18n.js").read_text(encoding="utf-8")
+    desrc = (ROOT / "webui" / "static" / "i18n-de.js").read_text(encoding="utf-8")
     html = (ROOT / "webui" / "static" / "index.html").read_text(encoding="utf-8")
 
     try:
         i_zh = src.index("'zh-CN': {")
         i_en = src.index("'en': {")
         i_end = src.index("var current")
+        de_src = desrc[desrc.index("window.I18N_DE = {") + len("window.I18N_DE = {"):
+                       desrc.index("\n  };")]
     except ValueError:
-        c("i18n.js 里能定位到两张语言表", False,
-          "找不到 'zh-CN' / 'en' / 'var current' 这三处标记（改动结构后要同步这里）")
+        c("i18n.js / i18n-de.js 里能定位到三张语言表", False,
+          "找不到语言表标记（改动结构后要同步这里）")
         return c.done()
 
-    KEY = re.compile(r"^\s*'([A-Za-z0-9_.]+)':\s", re.M)
+    KEY = re.compile(r"^\s*'([^']+)':\s", re.M)
     zh_src = src[i_zh + len("'zh-CN': {"):i_en]
     en_src = src[i_en + len("'en': {"):i_end]
     zh_keys = set(KEY.findall(zh_src))
     en_keys = set(KEY.findall(en_src))
+    de_keys = set(KEY.findall(de_src))
 
-    c("两张语言表都非空", bool(zh_keys) and bool(en_keys),
-      f"zh={len(zh_keys)} 条 / en={len(en_keys)} 条")
+    c("三张语言表都非空", bool(zh_keys) and bool(en_keys) and bool(de_keys),
+      f"zh={len(zh_keys)} 条 / en={len(en_keys)} 条 / de={len(de_keys)} 条")
 
-    only_zh = sorted(zh_keys - en_keys)
-    only_en = sorted(en_keys - zh_keys)
-    c("两种语言的键集合完全一致", not only_zh and not only_en,
-      f"只在中文有：{only_zh}；只在英文有：{only_en}")
+    only_zh = sorted(zh_keys - en_keys - de_keys)
+    only_en = sorted(en_keys - zh_keys - de_keys)
+    only_de = sorted(de_keys - zh_keys - en_keys)
+    c("三种语言的键集合完全一致", not (only_zh or only_en or only_de),
+      f"只在中文有：{only_zh}；只在英文有：{only_en}；只在德文有：{only_de}")
 
     m = re.search(r"var VARS = \{(.*?)\};", src, re.S)
     var_keys = set(re.findall(r"(\w+):", m.group(1))) if m else set()
@@ -1014,14 +1019,15 @@ def cmd_i18n():
     m2 = re.search(r"var RUNTIME_VARS = \[(.*?)\]", src, re.S)
     if m2:
         var_keys |= set(re.findall(r"'(\w+)'", m2.group(1)))
-    holes = set(re.findall(r"\{(\w+)\}", zh_src + en_src)) - var_keys
+    holes = set(re.findall(r"\{(\w+)\}", zh_src + en_src + de_src)) - var_keys
     c("译文里的占位符都能在 VARS 里找到（没有漏填的数字）", not holes,
       f"找不到值的占位符：{sorted(holes)}")
 
     used = set(re.findall(r'data-i18n(?:-html|-title|-ph)?="([^"]+)"', html))
     used |= set(re.findall(r"I18N\.t\('([^']+)'\)", html))
-    missing = sorted(k for k in used if k not in zh_keys or k not in en_keys)
-    c("index.html 用到的键两种语言都有", not missing, f"缺：{missing}")
+    missing = sorted(k for k in used
+                     if k not in zh_keys or k not in en_keys or k not in de_keys)
+    c("index.html 用到的键三种语言都有", not missing, f"缺：{missing}")
 
     # ---------- 动态半：真浏览器点一下 ----------
     PROBE = """
@@ -1115,6 +1121,42 @@ def cmd_i18n():
             c("刷新后语言偏好还在（localStorage）", d.get("lang") == "en",
               f"lang={d.get('lang')!r}")
             c("刷新后标题仍是英文", d.get("h1") == "Choose a mode", f"h1={d.get('h1')!r}")
+
+            # ---------- 德语：三态切换 + 刷新保持 ----------
+            cdp.js("(function(){ try { localStorage.removeItem('mpvcb-lang'); }"
+                   " catch(e){} return 1; })()")
+            wait_page(cdp, base + "index.html?de=0", wait_s=2.2)
+            cdp.js(CLICK)                       # zh-CN → en
+            cdp.js(CLICK)                       # en → de
+            time.sleep(0.4)
+            g = cdp.js(PROBE)
+            print("\n—— 德语（点两下） ——")
+            c("点两下之后语言变成 de", g.get("lang") == "de", f"lang={g.get('lang')!r}")
+            c("标题真的换成德语", g.get("h1") == "Modus wählen", f"h1={g.get('h1')!r}")
+            c("德语按钮自身文案是 Deutsch", "Deutsch" in (g.get("btn") or ""),
+              f"btn={g.get('btn')!r}")
+            c("德语下没有未替换的占位符", not g.get("braces"), f"{g.get('braces')}")
+
+            wait_page(cdp, base + "index.html?de=reload", wait_s=2.2)
+            g2 = cdp.js(PROBE)
+            c("刷新后语言偏好还在（de）", g2.get("lang") == "de",
+              f"lang={g2.get('lang')!r}")
+            c("刷新后标题仍是德语", g2.get("h1") == "Modus wählen",
+              f"h1={g2.get('h1')!r}")
+
+            # 系统语言检测：不改偏好，直接重命名 navigator.languages 后调 I18N.detect()
+            DETECT = ("(function(langs){"
+                      " var saved = Object.getOwnPropertyDescriptor(navigator,'languages');"
+                      " Object.defineProperty(navigator,'languages',"
+                      " {get:function(){return langs;},configurable:true});"
+                      " var v = I18N.detect();"
+                      " if (saved) Object.defineProperty(navigator,'languages',saved);"
+                      " else delete navigator.languages;"
+                      " return v; })")
+            for locales, want in ((["de-DE"], "de"), (["zh-CN"], "zh-CN"),
+                                  (["en-US"], "en"), (["fr-FR"], "en")):
+                got = cdp.js(DETECT + "(" + json.dumps(locales) + ")")
+                c(f"系统语言 {locales[0]} → {want}", got == want, f"got={got!r}")
 
             # ---------- 9 个页面：切换入口都在吗？切过去顶栏还剩中文吗？ ----------
             # 判定分两档，别混为一谈：

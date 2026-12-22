@@ -20,11 +20,13 @@ import re
 import threading
 
 _local = threading.local()
-SUPPORTED = ("zh", "en")
+SUPPORTED = ("zh", "en", "de")
 
 
 def set_lang(lang):
     """设置当前请求的语言。None / 未知值一律回中文（显式重置，防线程残留）。"""
+    if isinstance(lang, str):
+        lang = lang.strip().lower()
     _local.lang = lang if lang in SUPPORTED else "zh"
 
 
@@ -32,9 +34,18 @@ def get_lang():
     return getattr(_local, "lang", "zh")
 
 
-def T(zh, en):
-    """按当前语言取一条文案。两个参数都必须给全——半句翻译不如不翻。"""
-    return en if get_lang() == "en" else zh
+def T(zh, en, de=None):
+    """按当前语言取一条文案：de → en → zh 的安全回退链。
+
+    两个老参数仍然兼容；第三个参数是德语。半翻译的调用点没给 de 时会显示
+    英文（不会把中文漏进德语界面），英文也没给才回原文中文。
+    """
+    lang = get_lang()
+    if lang == "de":
+        return de if de is not None else (en if en is not None else zh)
+    if lang == "en":
+        return en if en is not None else zh
+    return zh
 
 
 # ---------------------------------------------------------------- 报错串
@@ -134,20 +145,124 @@ _RULES = [
      r"; original encoding \1 cannot represent the new content, wrote as UTF-8"),
 ]
 
+# 德语报错串：与英文表同键，未登记的串在 de 下沿用英文表（de → en → zh）。
+_EXACT_DE = {
+    "准备中…": "Wird vorbereitet…",
+    "先选择 mpv 配置目录": "Zuerst einen mpv-Konfigurationsordner wählen",
+    "还没选择 mpv 配置目录，已取消写入":
+        "Es ist noch kein mpv-Konfigurationsordner gewählt; Schreiben abgebrochen",
+    "还没选择 mpv 配置目录": "Es ist noch kein mpv-Konfigurationsordner gewählt",
+    "还没选择要扫描的目录": "Es ist noch kein Ordner zum Scannen gewählt",
+    "目录不存在": "Verzeichnis existiert nicht",
+    "选项库是空的，先跑 tools/build.py options-db 生成":
+        "Optionsdatenbank ist leer; zuerst tools/build.py options-db ausführen",
+    "只允许读写目标配置目录里的文件（安全限制）。":
+        "Es können nur Dateien im ausgewählten Konfigurationsordner gelesen und "
+        "geschrieben werden (Sicherheitsbeschränkung).",
+    "只允许写入目标配置目录里的文件（安全限制）。":
+        "Es können nur Dateien im ausgewählten Konfigurationsordner geschrieben "
+        "werden (Sicherheitsbeschränkung).",
+    "文件超过 2MB，拒绝在界面里编辑":
+        "Datei ist größer als 2 MB; Bearbeiten in der Oberfläche verweigert",
+    "缺少 path 或 text": "path oder text fehlt",
+    "缺少 path 或 rows": "path oder rows fehlt",
+    "缺少 rows（要保存的键位表内容）": "rows (zu speichernde Tastenbelegung) fehlt",
+    "缺少 path 或 values": "path oder values fehlt",
+    "缺少 tags（键 → 分组）": "tags (Taste → Gruppe) fehlt",
+    "只能读写 uosc.conf": "Nur uosc.conf kann gelesen und geschrieben werden",
+    "只能写 uosc.conf": "Nur uosc.conf kann geschrieben werden",
+    "输入几个字再搜（键名、中文说明、键位都行）":
+        "Ein paar Zeichen eingeben und dann suchen (Option, Beschreibung oder Taste)",
+    "既没有 path 也没有 text": "Weder path noch text wurde angegeben",
+    "没有选择脚本": "Kein Skript ausgewählt",
+    "state 不是对象": "state ist kein Objekt",
+    "给这套预设起个名字吧": "Gib diesem Preset einen Namen",
+    "没有给 id": "Keine id angegeben",
+    "没有给 path": "Kein path angegeben",
+    "内容太大（上限 2 MB）": "Inhalt zu groß (Limit 2 MB)",
+    "没有给 path，也没有给 text": "Weder path noch text wurde angegeben",
+    "一个选项都没勾，导出来是空的":
+        "Keine Option angehakt; der Export wäre leer",
+    "没有内容和可补的注释（空文件或只有空白）":
+        "Kein Inhalt und keine Kommentare zum Ergänzen (leere Datei oder nur Leerzeichen)",
+    "没有给 path，无法写回；请改用另存为":
+        "Kein path angegeben; write-back nicht möglich — bitte „Speichern unter“ verwenden",
+    "只允许回滚目标配置目录里的备份（安全限制）。":
+        "Es können nur Sicherungen im Ziel-Konfigurationsordner wiederhergestellt "
+        "werden (Sicherheitsbeschränkung).",
+    "这个文件名不像备份，拒绝操作":
+        "Dieser Dateiname sieht nicht wie eine Sicherung aus; Vorgang abgelehnt",
+    "没有内容可分析": "Kein Inhalt zum Analysieren",
+    "没有这个任务（服务可能重启过）":
+        "Kein solcher Auftrag (der Dienst wurde vielleicht neu gestartet)",
+}
+
+_RULES_DE = [
+    (r"^已合并 (\d+) 处改动到 ", r"\1 Änderungen zusammengeführt in "),
+    (r"^已记住 (\d+) 个参数的分组", r"Gruppierung von \1 Optionen gespeichert"),
+    (r"^已用 (.+) 覆盖 ", r"\1 wiederhergestellt über "),
+    (r"^已写回 ", r"Zurückgeschrieben: "),
+    (r"^已写入 ", r"Geschrieben: "),
+    (r"^已保存 ", r"Gespeichert: "),
+    (r"^导出 (\d+) 个选项", r"\1 Optionen exportiert"),
+    (r"^找不到文件：", "Datei nicht gefunden: "),
+    (r"^找不到脚本：", "Skript nicht gefunden: "),
+    (r"^找不到备份：", "Sicherung nicht gefunden: "),
+    (r"^找不到文档文件：", "Dokumentdatei nicht gefunden: "),
+    (r"^没有这份文档：", "Kein solches Dokument: "),
+    (r"^目标目录不存在：", "Zielverzeichnis existiert nicht: "),
+    (r"^没有 vs 目录：", "Kein vs-Verzeichnis: "),
+    (r"^读不到最新版本：", "Neueste Version nicht lesbar: "),
+    (r"^清单里没有这个条目：", "Kein solcher Eintrag im Manifest: "),
+    (r"^写入失败：", "Schreiben fehlgeschlagen: "),
+    (r"^处理失败：", "Verarbeitung fehlgeschlagen: "),
+    (r"^读预设目录失败：", "Preset-Ordner kann nicht gelesen werden: "),
+    (r"^保存失败：", "Speichern fehlgeschlagen: "),
+    (r"^不是合法的 JSON：", "Kein gültiges JSON: "),
+    (r"^读不了这个文件：", "Diese Datei kann nicht gelesen werden: "),
+    (r"^选项库读不了：", "Optionsdatenbank kann nicht gelesen werden: "),
+    (r"^回滚失败：", "Wiederherstellen fehlgeschlagen: "),
+    (r"^(.+) 已存在；勾选覆盖或改个名字再来",
+     r"\1 existiert bereits; „Überschreiben“ anhaken oder einen anderen Namen wählen"),
+    (r"（已备份 ([^）]+)）", r" (Sicherung: \1)"),
+    (r"（原文件已备份）", " (Originaldatei gesichert)"),
+    (r"（当前版本另存为 ([^）]+)）", r" (aktuelle Version gespeichert als \1)"),
+    (r"，并在 mpv.conf 追加了 include 行",
+     ", und eine include-Zeile in mpv.conf angehängt"),
+    (r"；本机缺少 shader：(.+)（已跳过）",
+     r"; fehlende Shader auf diesem Rechner: \1 (übersprungen)"),
+    (r"；文件按原编码 (.+) 写回", r"; in Originalkodierung \1 zurückgeschrieben"),
+    (r"；按原编码 (.+) 写回", r"; in Originalkodierung \1 zurückgeschrieben"),
+    (r"；原文编码 (.+) 表示不了新内容，已按 UTF-8 写回",
+     r"; Originalkodierung \1 kann neue Inhalte nicht darstellen; als UTF-8 geschrieben"),
+]
+
 
 def TD(text):
     """把 server.py 产出的 detail/error 中文串翻成当前语言。
 
-    只在 en 下动手；已经是英文或没登记的串原样返回。翻译是「一次性整形」，
-    不做子串替换，避免误切用户路径（路径里出现中文目录名很常见）。
+    只在 en / de 下动手；已经是目标语言或没登记的串原样返回。翻译是
+    「一次性整形」，不做子串替换，避免误切用户路径（路径里出现中文目录名
+    很常见）。德语缺项时套用英文规则，仍保留 de → en → zh 的回退链。
     """
-    if get_lang() != "en" or not isinstance(text, str) or not text:
+    lang = get_lang()
+    if lang not in ("en", "de") or not isinstance(text, str) or not text:
         return text
+    if lang == "de" and text in _EXACT_DE:
+        return _EXACT_DE[text]
     if text in _EXACT:
-        return _EXACT[text]
+        base = _EXACT[text]
+        if lang == "de":
+            # 整句已翻成英文时按英文表再走一遍规则，避免中文残留。
+            return base
+        return base
     out = text
-    for pat, repl in _RULES:
+    for pat, repl in (_RULES_DE if lang == "de" else _RULES):
         out = re.sub(pat, repl, out, count=1)
+    if lang == "de" and out != text:
+        # 前缀翻成德语了，但后缀/混合句里可能还有英文规则能收拾的中文。
+        for pat, repl in _RULES:
+            out = re.sub(pat, repl, out, count=1)
     return out
 
 
