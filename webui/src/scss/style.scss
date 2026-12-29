@@ -126,7 +126,7 @@ a { color: var(--accent); text-decoration: none; }
   transition: .15s;
 }
 .btn:hover { border-color: var(--accent); }
-.btn.primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); border: 0; color: #fff; font-weight: 600; }
+.btn.primary { background: linear-gradient(135deg, var(--accent-fill), var(--accent-2-fill)); border: 0; color: #fff; font-weight: 600; }
 .btn.ghost { background: transparent; }
 .btn.danger { border-color: var(--danger); color: var(--danger); }
 .btn.small { padding: 4px 9px; font-size: 12px; border-radius: 8px; }
@@ -142,7 +142,8 @@ a { color: var(--accent); text-decoration: none; }
 .side-item {
   display: flex; align-items: center; gap: 9px;
   padding: 8px 10px; border-radius: $radius-md; color: var(--text);
-  cursor: pointer; margin-bottom: 2px; font-size: 13.5px;
+  cursor: pointer; margin-bottom: 2px; font: inherit; font-size: 13.5px;
+  width: 100%; border: 0; background: transparent; text-align: left;
 }
 .side-item:hover { background: var(--panel); }
 .side-item.active { background: var(--panel-2); box-shadow: inset 3px 0 0 var(--accent); }
@@ -216,7 +217,7 @@ h2 { font-size: 15px; margin: 0 0 10px; }
 .icon-btn:hover { color: var(--accent); border-color: var(--accent); }
 .icon-btn.active {
   color: #fff; border-color: var(--accent);
-  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  background: linear-gradient(135deg, var(--accent-fill), var(--accent-2-fill));
   font-weight: 700;
 }
 
@@ -227,7 +228,12 @@ input[type="text"], select, textarea {
   padding: 6px 9px; font-size: 13px; font-family: inherit;
 }
 input[type="text"], select { min-width: 120px; }
-input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
+input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+
+/* 键盘焦点环：老页面统一一种，写法与 index / app.css 一致 */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* 输入框鼠标点入也算 focus-visible：贴着边框画，不叠成双线 */
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offset: -1px; }
 input[type="checkbox"] { width: 24px; height: 24px; accent-color: var(--accent); }
 
 /* ---------- 候选值下拉（自绘，样式跟得上主题） ----------
@@ -245,7 +251,7 @@ input[type="checkbox"] { width: 24px; height: 24px; accent-color: var(--accent);
   font-size: 9px; line-height: 1; cursor: pointer; border-radius: 0 8px 8px 0;
 }
 .combo-arrow:hover { color: var(--accent); background: rgba(127, 127, 127, .16); }
-.combo-arrow:focus-visible { outline: none; color: var(--accent); }
+.combo-arrow:focus-visible { color: var(--accent); outline-offset: -2px; }
 
 .combo-pop {
   position: absolute; z-index: 60; overflow-y: auto; overscroll-behavior: contain;
@@ -291,7 +297,7 @@ input[type="checkbox"] { width: 24px; height: 24px; accent-color: var(--accent);
 }
 .badge.flag { color: var(--ok); border-color: rgba(61, 220, 132, .35); }
 .badge.int { color: var(--accent); border-color: rgba(106, 168, 255, .35); }
-.badge.choice { color: var(--accent-2); border-color: rgba(124, 92, 255, .35); }
+.badge.choice { color: var(--accent-2-text); border-color: rgba(124, 92, 255, .35); }
 .badge.color { color: var(--warn); border-color: rgba(255, 176, 32, .35); }
 /* 冲突标记：一眼看出是哪一项在打架 */
 .badge.conflict-flag { font-weight: 600; }
@@ -308,8 +314,8 @@ input[type="checkbox"] { width: 24px; height: 24px; accent-color: var(--accent);
 .searchbar input { flex: 1; padding: 9px 12px; font-size: 14px; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
 .chip {
-  font-size: 12px; padding: 4px 11px; border-radius: 20px;
-  border: 1px solid var(--border); color: var(--muted); cursor: pointer;
+  font: inherit; font-size: 12px; padding: 4px 11px; border-radius: 20px;
+  border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer;
 }
 .chip.on { background: var(--panel-2); color: var(--text); border-color: var(--accent); }
 .chip.warn { border-color: var(--warn); color: var(--warn); }
@@ -330,6 +336,8 @@ pre.conf .v { color: var(--ok); }
   font-family: Consolas, "Cascadia Mono", monospace; font-size: 12px;
   background: #0b0d12; border-radius: 12px; padding: 8px 0;
   max-height: 46vh; overflow: auto;
+  // 底色两套主题都是深色，文字也固定用深色主题的值
+  --text: #e8ebf2; --muted: #8d95a8; --border: #262d3d;
 }
 .drow { display: flex; align-items: stretch; }
 .drow .dside { flex: 1 1 50%; min-width: 0; display: flex; gap: 6px; padding: 0 8px; }
@@ -359,7 +367,7 @@ pre.conf .v { color: var(--ok); }
 }
 .subpv-meta {
   position: absolute; top: 8px; left: 10px; font-size: 11px;
-  color: var(--muted); opacity: .7; letter-spacing: .3px;
+  color: #c0c8da; letter-spacing: .3px;
 }
 .subpv-sub {
   position: absolute; text-align: center; line-height: 1.35;
@@ -389,7 +397,7 @@ pre.conf .v { color: var(--ok); }
   width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
   background: var(--panel); border: 1px solid var(--border); font-size: 12px; color: var(--muted);
 }
-.step-dot.on { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; border: 0; }
+.step-dot.on { background: linear-gradient(135deg, var(--accent-fill), var(--accent-2-fill)); color: #fff; border: 0; }
 .step-line { flex: 1; height: 1px; background: var(--border); }
 .pane { display: none; }
 .pane.on { display: block; }
@@ -397,10 +405,12 @@ pre.conf .v { color: var(--ok); }
 .pick {
   border: 1px solid var(--border); border-radius: $radius-lg; padding: 14px;
   cursor: pointer; background: var(--panel-2); transition: .15s;
+  font: inherit; color: var(--text); text-align: left;
+  display: flex; flex-direction: column;   // 按钮默认垂直居中，这里保持靠上对齐
 }
 .pick:hover { border-color: var(--accent); }
 .pick.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-.pick .emoji { font-size: 22px; }
+.pick .emoji { display: block; font-size: 22px; }
 .pick b { display: block; margin: 6px 0 2px; }
 .pick span { color: var(--muted); font-size: 12.5px; }
 
@@ -459,7 +469,7 @@ textarea.raw {
 .combo, .combo.show { display: inline-flex; }
 .opt-head .right [data-role="value"] { min-width: 150px; }
 .opt:not(.on) .opt-head label { color: var(--muted); font-weight: 500; }
-.opt:not(.on) .hint { opacity: .75; }
+.opt:not(.on) .hint { opacity: .9; }
 /* 行内展开（R-27）：display 硬跳改为 grid-rows 过渡 —— 高度轨道动画，
    不用 JS 量高度；视觉样式全部挪到 .expand-body，收起时整块归零不露边。
    ⚠ 三个坑（2026-11-08 实测，探针抓的解析轨道值）：
@@ -516,7 +526,7 @@ textarea.raw {
 }
 .chain-item .idx {
   width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
-  background: var(--accent); color: #fff; font-size: 11px; flex: none;
+  background: var(--accent-fill); color: #fff; font-size: 11px; flex: none;
 }
 .chain-item code { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chain-item .right { margin-left: auto; display: flex; gap: 4px; }
@@ -589,7 +599,7 @@ textarea.raw {
   .cols { grid-template-columns: 1fr; }
   .topbar { flex-wrap: wrap; }
   /* 横排导航项不许被压扁，否则中文会被挤成一列竖字 */
-  .side-item { flex: 0 0 auto; white-space: nowrap; }
+  .side-item { flex: 0 0 auto; width: auto; white-space: nowrap; }
   /* 目标路径与主题/语言同处第二行，避免 900 宽度下顶栏变成三层 */
   .topbar .target { flex: 0 1 340px; width: 340px; max-width: 340px; }
 }
@@ -677,7 +687,7 @@ body.has-statusbar { padding-bottom: 28px; }
   position: fixed; top: 0; left: 0; right: 0; z-index: 80;
   display: flex; align-items: center; gap: 10px;
   padding: 10px 14px;
-  background: var(--danger); color: #fff; font-size: 13px;
+  background: #b3261e; color: #fff; font-size: 13px;
   box-shadow: var(--shadow);
   transform: translateY(-100%);
   animation: ob-in .2s ease-out forwards;
@@ -698,6 +708,7 @@ body.has-statusbar { padding-bottom: 28px; }
 
 /* 按钮自身回执：写文件是唯一的危险操作，光有 toast 不够 */
 .btn.is-done { background: var(--ok) !important; border-color: var(--ok) !important; color: #06210f !important; }
+:root[data-theme="light"] .btn.is-done { color: #fff !important; }
 
 /* 行内展开：从 display 硬跳改成 grid-rows 过渡，看得出展开的是哪一行 */
 .expandable { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .14s ease; }
@@ -779,14 +790,14 @@ body { animation: page-in .12s ease-out; }
 .gsearch-item:hover { background: var(--panel-2, rgba(128,128,128,.08)); }
 .gsearch-item code { font-size: 12px; }
 .gsearch-item span { font-size: 12px; opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gsearch-item small { font-size: 11px; opacity: .55; white-space: nowrap; }
+.gsearch-item small { font-size: 11px; opacity: .8; white-space: nowrap; }
 
 /* ---- 「我的分组」：拖拽把手 / 投放区 / 行内标签 ---- */
 .tagbar-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0 4px; }
 .tagdrop { background: transparent; border: 1px dashed var(--line, rgba(128,128,128,.4)); color: var(--text); border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
 .tagdrop.on { border-style: solid; border-color: var(--accent); color: var(--accent); }
 .tagdrop b { font-weight: 600; }
-.tagdrag { cursor: grab; opacity: .4; user-select: none; margin-right: 3px; font-size: 12px; }
+.tagdrag { cursor: grab; opacity: .7; user-select: none; margin-right: 3px; font-size: 12px; }
 .tagdrag:active { cursor: grabbing; }
 .opt.dragging { opacity: .45; }
 .opt.tag-hidden { display: none !important; }
@@ -807,6 +818,8 @@ body { animation: page-in .12s ease-out; }
 body[data-page="index"] {
   @include theme-vars($app-dark);
   --bg-soft: #0A0A0B;
+  --accent-fill: var(--accent);
+  --accent-2-fill: var(--accent-2);
   --border: #2E2E33;
   --danger: #FFB4AB;
   --body: "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;

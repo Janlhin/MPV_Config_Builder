@@ -28,6 +28,11 @@ the project’s single `VERSION` source.
 
 ### Fixed
 
+- Classic pages: section menus, filter chips and the wizard's choice cards are
+  real buttons and work with the keyboard; every control shows a visible focus
+  ring. In the goal-first interface, expandable headings now show it too.
+- Classic pages: text contrast of status colours (light theme), primary buttons
+  (dark theme), hints and the light-theme diff view raised to at least 4.5:1.
 - Corrected stale third-party byte counts/hashes in the active compliance
   ledger (the archived `MANIFEST.md` keeps the historical values).
 - Explicit `truncate(false)` on the Tauri instance-lock file (no behavior
