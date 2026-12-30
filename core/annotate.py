@@ -59,12 +59,12 @@ def _has_inline_comment(line):
     return stripped != value_part.strip()
 
 
-def _note_for_key(key, style):
+def _note_for_key(key, style, with_hint=True):
     if key in SPECIAL_KEYS:
         text = SPECIAL_KEYS[key]
         limit = ABOVE_LIMIT if style == "above" else INLINE_LIMIT
         return text if len(text) <= limit else text[:limit].rstrip("，,、 ") + "…"
-    return note_for(key, style=style)
+    return note_for(key, style=style, with_hint=with_hint)
 
 
 def annotate_text(text, style="inline", only_missing=True, with_hint=True):
@@ -116,7 +116,7 @@ def annotate_text(text, style="inline", only_missing=True, with_hint=True):
         if sec:
             current_section = sec.group("name").strip()
             stats["section_lines"] += 1
-            if style == "above" and not _already_has_note_above(out):
+            if style == "above" and with_hint and not _already_has_note_above(out):
                 out.append(f"# ← profile「{current_section}」：只在条件满足或被调用时生效")
                 stats["added"] += 1
             out.append(line)
@@ -149,7 +149,7 @@ def annotate_text(text, style="inline", only_missing=True, with_hint=True):
             out.append(line)
             continue
 
-        note = _note_for_key(key, style)
+        note = _note_for_key(key, style, with_hint=with_hint)
         if not note:
             stats["missing"] += 1
             missing_keys.append(key)
@@ -159,7 +159,7 @@ def annotate_text(text, style="inline", only_missing=True, with_hint=True):
         if style == "inline":
             out.append(f"{line}    # {note}")
         else:
-            if in_profile:
+            if in_profile and with_hint:
                 note = f"{note}（在此 profile 内生效）"
             out.append(f"# {note}")
             out.append(line)

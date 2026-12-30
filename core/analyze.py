@@ -1,7 +1,10 @@
 """mpv.conf 解析与分析。"""
+from pathlib import Path
 import re
 
-from .schema import COMMON_OPTIONS, PARAMS, SHADER_OPTION_KEYS, db_known_keys, get_param_meta
+from .loader import parse_config_text
+from .schema import (COMMON_OPTIONS, PARAMS, SHADER_OPTION_KEYS, db_known_keys,
+                     get_param_meta, strip_inline_comment)
 from .score import score_active, overall_score, grade_of
 from .i18n import T
 
@@ -13,6 +16,28 @@ PROFILE_META = ("profile-desc", "profile-cond", "profile-restore")
 DB_KEYS = db_known_keys()
 
 
+def active_values_from_parsed(data):
+    """从 loader 的解析结果构造给 `score_active` 的 `{key: value}`。
+
+    体检面板（webui/server.py:api_analyze）与体检报告（core/report.py）共用这一套
+    口径：全局生效选项 + `shader:<stem>` + `memc:<stem>`；显式关掉的值由
+    `score_active` 跳过。
+    """
+    out = {}
+    for key, val in (data.get("values") or {}).items():
+        if str(val).strip():
+            out[str(key).lower()] = val
+    for path in (data.get("shaders") or []):
+        if str(path).strip():
+            out.setdefault("shader:" + Path(str(path)).stem, "yes")
+    for path in (data.get("shader_appends") or []):
+        if str(path).strip():
+            out.setdefault("shader:" + Path(str(path)).stem, "yes")
+    if data.get("memc"):
+        out["memc:" + Path(str(data["memc"])).stem] = "yes"
+    return out
+
+
 def analyze_config_text(text):
     """解析一段 mpv.conf 文本并返回分析结果（纯函数，可独立测试）。
 
@@ -20,7 +45,8 @@ def analyze_config_text(text):
       · `[name]` 小节里的内容属于 profile，单独收集，不参与评分与未知项统计
       · `include` 是文件引用而不是选项，单独收集，不算「重复」也不算「不认识」
     """
-    lines = text.splitlines()
+    # issue #55：直传文本可能带 UTF-8 BOM，不剥掉会让首行键名变成 "\ufeffvo"
+    lines = str(text).lstrip("\ufeff").splitlines()
     parsed = []
     comment_count = 0
     empty_count = 0
@@ -46,20 +72,22 @@ def analyze_config_text(text):
         if "=" in s:
             k, v = s.split("=", 1)
             k = k.strip()
-            v = v.strip()
+            # issue #55：与 loader / 冲突检测共用同一套行尾注释剥离规则
+            v = strip_inline_comment(v)
         else:
             k = s
             v = "yes"
         if not k:
             continue
-        if k in INCLUDE_KEYS:
+        lk = k.lower()
+        if lk in INCLUDE_KEYS:
             includes.append(v.strip().strip('"').strip("'"))
             continue
         if current is not None:
-            if k in PROFILE_META:
-                if k == "profile-desc":
+            if lk in PROFILE_META:
+                if lk == "profile-desc":
                     current["desc"] = v
-                elif k == "profile-cond":
+                elif lk == "profile-cond":
                     current["cond"] = v
                 continue
             current["keys"].append((no, k, v))
@@ -92,28 +120,35 @@ def analyze_config_text(text):
             blanks.append((k, no))
             continue
 
-        meta = get_param_meta(k)
+        # issue #55：大小写全链路统一到小写（重复项按小写判重，查表/存值也必须按小写，
+        # 否则 `VO=gpu` 会同时被判重复和未知）。
+        meta = get_param_meta(lk)
         if meta:
             _, name, desc, opts, q, load = meta
             ok = v.lower() in [o.lower() for o in opts]
-            if k not in active:
-                active.append(k)
-            values[k] = v
+            if lk not in active:
+                active.append(lk)
+            values[lk] = v
             known.append({
-                "key": k, "value": v, "name": name, "ok": ok,
+                "key": lk, "value": v, "name": name, "ok": ok,
                 "note": "可选值正常" if ok else "非工具预设值（可能仍有效，请确认）",
             })
-        elif k in SHADER_OPTION_KEYS:
-            shaders.append({"line": no, "key": k, "value": v})
-        elif k in COMMON_OPTIONS:
-            unlisted.append((k, v))
-        elif k in DB_KEYS:
+        elif lk in SHADER_OPTION_KEYS:
+            shaders.append({"line": no, "key": lk, "value": v})
+        elif lk in COMMON_OPTIONS:
+            unlisted.append((lk, v))
+        elif lk in DB_KEYS:
             # 全量数据库认识它：是标准 mpv 选项，只是本工具还没做界面
-            unlisted.append((k, v))
+            unlisted.append((lk, v))
         else:
             unknown.append((k, v, no))
 
-    scores = score_active(active)
+    # issue #56：与体检面板 api_analyze 共用 active 口径，把 shader / memc 也计入评分
+    active_values = active_values_from_parsed(parse_config_text(str(text).lstrip("\ufeff")))
+    for token in active_values:
+        if (token.startswith("shader:") or token.startswith("memc:")) and token not in active:
+            active.append(token)
+    scores = score_active(active_values)
     quality = scores["quality"]
     sharp = scores["sharp"]
     smooth = scores["smooth"]

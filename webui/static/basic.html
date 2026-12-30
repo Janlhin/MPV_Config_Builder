@@ -48,7 +48,7 @@
       <button class="btn" onclick="applyDetected()">🔍 自动探测</button>
     </div>
     <div class="actions">
-      <button class="btn" onclick="toast('一键安装目前只在旧版界面里：双击 启动.bat → 「一键安装 mpv-lazy」', '')">📦 下载并安装 mpv-lazy</button>
+      <button class="btn" onclick="toast(I18N.t('basic.p1Sub'), '')">📦 下载并安装 mpv-lazy</button>
       <span class="note">检测到：<span id="lazyHint" class="muted">…</span></span>
     </div>
   </div>
@@ -68,8 +68,8 @@
     <h2>③ 主要看什么？</h2>
     <p class="sub">这会影响 shader 与缩放算法的选择</p>
     <div class="big-choice" id="contentChoices">
-      <div class="pick on" data-value="动画" onclick="pick(this)"><div class="emoji">🌸</div><b>动画</b><span>番剧、动画电影</span></div>
-      <div class="pick" data-value="真人影视" onclick="pick(this)"><div class="emoji">🎥</div><b>真人影视</b><span>电影、剧集、纪录片</span></div>
+      <button type="button" class="pick on" data-value="动画" aria-pressed="true" onclick="pick(this)"><div class="emoji">🌸</div><b>动画</b><span>番剧、动画电影</span></button>
+      <button type="button" class="pick" data-value="真人影视" aria-pressed="false" onclick="pick(this)"><div class="emoji">🎥</div><b>真人影视</b><span>电影、剧集、纪录片</span></button>
     </div>
   </div>
 
@@ -77,15 +77,15 @@
     <h2>④ 更在意什么？</h2>
     <p class="sub">决定预设档位</p>
     <div class="big-choice" id="preferChoices">
-      <div class="pick" data-value="省电流畅" onclick="pick(this)"><div class="emoji">🔋</div><b>省电流畅</b><span>核显 / 笔记本 / 老机器</span></div>
-      <div class="pick on" data-value="均衡" onclick="pick(this)"><div class="emoji">⚖️</div><b>均衡</b><span>画质与性能折中</span></div>
-      <div class="pick" data-value="最高画质" onclick="pick(this)"><div class="emoji">💎</div><b>最高画质</b><span>独显，追求细节</span></div>
+      <button type="button" class="pick" data-value="省电流畅" aria-pressed="false" onclick="pick(this)"><div class="emoji">🔋</div><b>省电流畅</b><span>核显 / 笔记本 / 老机器</span></button>
+      <button type="button" class="pick on" data-value="均衡" aria-pressed="true" onclick="pick(this)"><div class="emoji">⚖️</div><b>均衡</b><span>画质与性能折中</span></button>
+      <button type="button" class="pick" data-value="最高画质" aria-pressed="false" onclick="pick(this)"><div class="emoji">💎</div><b>最高画质</b><span>独显，追求细节</span></button>
     </div>
 
     <h2 style="margin-top:20px">写入方式</h2>
     <div class="big-choice" id="writeChoices">
-      <div class="pick on" data-value="include" onclick="pick(this)"><div class="emoji">🧩</div><b>独立 include 文件</b><span>推荐 · 想卸载删文件即可</span></div>
-      <div class="pick" data-value="merge" onclick="pick(this)"><div class="emoji">📄</div><b>直接合并进 mpv.conf</b><span>只有一个文件</span></div>
+      <button type="button" class="pick on" data-value="include" aria-pressed="true" onclick="pick(this)"><div class="emoji">🧩</div><b>独立 include 文件</b><span>推荐 · 想卸载删文件即可</span></button>
+      <button type="button" class="pick" data-value="merge" aria-pressed="false" onclick="pick(this)"><div class="emoji">📄</div><b>直接合并进 mpv.conf</b><span>只有一个文件</span></button>
     </div>
   </div>
 
@@ -191,8 +191,9 @@ function render() {
 }
 function step(d) { cur = Math.min(4, Math.max(1, cur + d)); render(); }
 function pick(el) {
-  [...el.parentElement.children].forEach(c => c.classList.remove('on'));
+  [...el.parentElement.children].forEach(c => { c.classList.remove('on'); c.setAttribute('aria-pressed', 'false'); });
   el.classList.add('on');
+  el.setAttribute('aria-pressed', 'true');
   refresh();
 }
 

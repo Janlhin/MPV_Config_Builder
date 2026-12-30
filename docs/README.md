@@ -25,7 +25,7 @@ and is **historical, not normative**.
 
 | Old path | New path |
 |---|---|
-| `docs/README.zh-CN.md` | `docs/user/zh-CN/README.md` |
+| [`docs/README.zh-CN.md`](README.zh-CN.md) | `docs/user/zh-CN/README.md` |
 | `docs/入门指南.md` / `.en.md` | `docs/user/zh-CN/getting-started.md` / `docs/user/en/getting-started.md` |
 | `docs/MPV_Shader搭配说明书.md` / `.en.md` | `docs/user/zh-CN/shader-guide.md` / `docs/user/en/shader-guide.md` |
 | `docs/产品规划与路线图.md` / `.en.md` | `docs/user/zh-CN/roadmap.md` / `docs/user/en/roadmap.md` |

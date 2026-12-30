@@ -22,7 +22,7 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 ROOT = Path(__file__).resolve().parent.parent      # 项目根目录（源码运行时的兜底）
 sys.path.insert(0, str(ROOT))
@@ -50,7 +50,8 @@ from core.writer import (          # noqa: E402
     merge_into_file, apply_params_to_lines, apply_state_to_lines, read_text,
     write_lines, backup_file,
 )
-from core.loader import load_config_file, parse_config_text, effective_config  # noqa: E402
+from core.loader import load_config_file, parse_config_text, effective_config, load_chain  # noqa: E402
+from core.analyze import active_values_from_parsed      # noqa: E402
 from core import textio                                     # noqa: E402
 
 # ⚠ `webui/api.py` 必须两种运行方式都能导入：
@@ -270,11 +271,12 @@ def api_scan(body):
     if not raw:
         # Path("") 在 Windows 上等于 "."，is_dir() 恒真 —— 以前会去扫进程当前目录
         return {"ok": False, "detail": "还没选择要扫描的目录"}
-    root = Path(raw)
-    if not root.is_dir():
-        return {"ok": False, "detail": "目录不存在"}
-    pc = root if root.name.lower() == "portable_config" else (
-        root / "portable_config" if (root / "portable_config").is_dir() else root)
+    # 显式 POST 选择动作：这是唯一把新目录登记进白名单 / 写 settings.json 的 API 入口。
+    # GET 一律只读已保存目标（issue #33）。
+    root = _trust_target(raw)
+    if root is None:
+        return {"ok": False, "detail": _LAST_TARGET_ERROR or "目录不存在"}
+    pc = root
     shaders, vpy = scan_lazy(pc)
     return {"ok": True, "pc": str(pc),
             "shaders": [str(p.relative_to(pc).as_posix()) for p in shaders],
@@ -426,17 +428,29 @@ def api_db_options(params):
 
 _TRUSTED_TARGETS = set()          # 本进程校验并登记过的目标（resolve 后的 str）
 _LAST_TARGET_ERROR = ""
+_MAX_TEXT_BYTES = 2 * 1024 * 1024   # API 读写单个文本文件的上限
+_DISPATCH_READ_ONLY = threading.local()   # dispatch 层的 GET 只读闸门（#33）
 
 
-def _looks_safe_target(p):
+def _set_dispatch_read_only(flag):
+    """由 api.dispatch 在 GET 处理前后切换；只作用于当前线程。"""
+    _DISPATCH_READ_ONLY.active = bool(flag)
+
+
+def _in_read_only_dispatch():
+    return bool(getattr(_DISPATCH_READ_ONLY, "active", False))
+
+
+def _looks_safe_target(p, require_exists=True):
     """一个目录能不能当「可写根」。返回 (ok, why)。
 
     防的是请求体里塞 target="C:\\" / 仓库根 / 用户目录根，把白名单撑到全盘。
     这不是权限系统，只把明显不该作为 mpv 配置目录的路径挡掉。
     Program Files 下的 mpv-lazy 是**合法**目标，不拦。
+    `require_exists=False` 给一键安装用：安装目标尚未创建，但同样要过危险路径检查（#61）。
     """
     p = Path(p).resolve()
-    if not p.is_dir():
+    if require_exists and not p.is_dir():
         return False, f"目标目录不存在：{p}"
     if p.parent == p:                        # 盘符根 / 文件系统根
         return False, "目标目录不能是盘符根"
@@ -457,9 +471,16 @@ def _looks_safe_target(p):
     return True, ""
 
 
-def _trust_target(raw):
-    """校验并登记一个目标目录；成功返回 Path 并记忆，失败返回 None 并记原因。"""
+def _trust_target(raw, require_exists=True):
+    """校验并登记一个目标目录；成功返回 Path 并记忆，失败返回 None 并记原因。
+
+    GET 分发期间禁止登记（#33 的第二道防线）：即使以后新增 GET 路由误调本函数，
+    也不会把外部目录塞进白名单或写 settings.json。
+    """
     global _LAST_TARGET_ERROR
+    if _in_read_only_dispatch():
+        _LAST_TARGET_ERROR = "只读请求不能修改可信目录"
+        return None
     raw = str(raw or "").strip()
     if not raw:
         _LAST_TARGET_ERROR = "还没选择 mpv 配置目录"
@@ -467,7 +488,7 @@ def _trust_target(raw):
     p = Path(raw)
     if p.name.lower() != "portable_config" and (p / "portable_config").is_dir():
         p = p / "portable_config"
-    ok, why = _looks_safe_target(p)
+    ok, why = _looks_safe_target(p, require_exists=require_exists)
     if not ok:
         _LAST_TARGET_ERROR = why
         return None
@@ -479,23 +500,42 @@ def _trust_target(raw):
 
 
 def _resolve_target(body):
-    """目标目录：优先 body.target，其次本机已装的 mpv；顺手记进设置里供下次探测。
+    """只读解析目标目录：只认服务端已保存 / 已登记的目标，不写白名单、不写 settings。
 
-    任何进入白名单的目标都必须先过 _trust_target —— 不再把请求体里的字符串
-    直接当"可写根"（旧实现正是这样被 CSRF 撑开的）。
+    请求参数里的 target 必须已经落在 `_allowed_write_roots()` 内才生效；
+    否则退回服务端已保存的目标。登记新目录只走显式 POST 选择动作 `_trust_target`（issue #33）。
     """
+    global _LAST_TARGET_ERROR
     raw = str(body.get("target", "") or "").strip()
+    roots = _allowed_write_roots()
     if raw:
-        return _trust_target(raw)
+        p = Path(raw)
+        if p.name.lower() != "portable_config" and (p / "portable_config").is_dir():
+            p = p / "portable_config"
+        ok, why = _looks_safe_target(p)
+        if not ok:
+            _LAST_TARGET_ERROR = why
+            return None
+        p = p.resolve()
+        if not _inside(p, roots):
+            _LAST_TARGET_ERROR = "目标目录未登记为可信目录，请先在界面里选择该目录"
+            return None
+        _LAST_TARGET_ERROR = ""
+        return p
     found = find_lazy_pc()
     if found:
-        return _trust_target(found)
+        p = Path(found).resolve()
+        if _looks_safe_target(p)[0] and _inside(p, roots):
+            _LAST_TARGET_ERROR = ""
+            return p
     _LAST_TARGET_ERROR = "还没选择 mpv 配置目录"
     return None
 
 
 def _remember_target(target):
     """把用户选过的目录记进 settings.json —— find_lazy_pc 的第一优先级候选。"""
+    if _in_read_only_dispatch():
+        return
     try:
         from core.schema import load_settings, save_settings
         cur = load_settings() or {}
@@ -553,7 +593,11 @@ def api_config_load(body):
     p = Path(path)
     if not p.is_file():
         return {"ok": False, "detail": f"找不到文件：{path}"}
-    data = load_config_file(p, deep=body.get("deep", True))
+    err = _require_inside(p, label="文件")
+    if err:
+        return err
+    data = load_config_file(p, deep=body.get("deep", True),
+                            roots=_allowed_write_roots())
     if not data.get("ok"):
         return data
     chain = data["chain"]
@@ -588,12 +632,15 @@ def _preview_config(body):
     state = body.get("state") or {}
     target = _resolve_target(body)
     mode = body.get("write_mode") or WRITE_MODE_INCLUDE
-    if mode == WRITE_MODE_MERGE and not target:
+    if not target:
         return {"ok": False, "detail": _LAST_TARGET_ERROR or "先选择 mpv 配置目录"}
     text = build_config_text(state, note=body.get("note", ""))
     issues, conflicts = full_check(state)
     if mode == WRITE_MODE_MERGE:
         main = Path(str(body.get("source") or (Path(target) / "mpv.conf")))
+        err = _require_inside(main, label="源文件")
+        if err:
+            return err
         tf = textio.read(main)
         raw = tf.text if tf is not None else ""
         newline = tf.newline if tf is not None else "\n"
@@ -628,6 +675,9 @@ def _apply_config(body):
     try:
         if mode == WRITE_MODE_MERGE:
             source = Path(str(body.get("source") or (Path(target) / "mpv.conf")))
+            err = _require_inside(source, label="源文件")
+            if err:
+                return err
             tf = textio.read(source)
             raw = tf.text if tf is not None else ""
             newline = tf.newline if tf is not None else "\n"
@@ -723,18 +773,32 @@ def _allowed_write_roots(extra=None):
     return _saved_targets()
 
 
+def _require_inside(path, roots=None, label="文件", max_bytes=_MAX_TEXT_BYTES):
+    """统一路径守卫：越出白名单或超过大小上限就返回错误 dict，否则返回 None（issue #34）。"""
+    if roots is None:
+        roots = _allowed_write_roots()
+    if not path or not _inside(path, roots):
+        return {"ok": False,
+                "detail": f"只允许读写目标配置目录里的{label}（安全限制）。"
+                          "要操作别处的文件，请先在界面里选择该目录。"}
+    try:
+        p = Path(path)
+        if p.is_file() and p.stat().st_size > max_bytes:
+            return {"ok": False, "detail": f"{label}超过 {max_bytes // (1 << 20)}MB，拒绝处理"}
+    except OSError:
+        return {"ok": False, "detail": f"读不了这个文件：{path}"}
+    return None
+
+
 def api_raw_read(params):
     """原样读一个文本文件（地狱模式预览 / 手动编辑）。"""
     path = str(params.get("path", "") or "").strip()
     p = Path(path) if path else None
     if not p or not p.is_file():
         return {"ok": False, "detail": f"找不到文件：{path}"}
-    if not _inside(p, _allowed_write_roots()):
-        return {"ok": False,
-                "detail": "只允许读写目标配置目录里的文件（安全限制）。"
-                          "要编辑别处的文件，请先把目标目录指到那里。"}
-    if p.stat().st_size > 2 * 1024 * 1024:
-        return {"ok": False, "detail": "文件超过 2MB，拒绝在界面里编辑"}
+    err = _require_inside(p, label="文件")
+    if err:
+        return err
     tf = textio.read(p)
     if tf is None:
         return {"ok": False, "detail": f"读不了这个文件：{p}"}
@@ -750,9 +814,9 @@ def api_raw_save(body):
     if not path or text is None:
         return {"ok": False, "detail": "缺少 path 或 text"}
     p = Path(path)
-    if not _inside(p, _allowed_write_roots()):
-        return {"ok": False,
-                "detail": "只允许写入目标配置目录里的文件（安全限制）。"}
+    err = _require_inside(p, label="文件")
+    if err:
+        return err
     report = {}
     try:
         tf = textio.read(p) if p.is_file() else None
@@ -798,7 +862,11 @@ def api_keys_save(body):
            and r.get("enabled") and not str(r.get("cmd", "")).strip()]
     if bad:
         return {"ok": False, "detail": f"有 {len(bad)} 条绑定没写命令，先补上再保存"}
-    return save_keymap(path, rows)
+    p = Path(path)
+    err = _require_inside(p, label="按键文件")
+    if err:
+        return err
+    return save_keymap(p, rows)
 
 
 def api_keys_promote(body):
@@ -831,9 +899,9 @@ def api_uosc(params):
         p = Path(path)
         if p.name.lower() != "uosc.conf":
             return {"ok": False, "detail": "只能读写 uosc.conf"}
-        if not _inside(p, _allowed_write_roots()):
-            return {"ok": False,
-                    "detail": "只允许读写目标配置目录里的文件（安全限制）。"}
+        err = _require_inside(p, label="文件")
+        if err:
+            return err
         base = p.parent.parent if p.parent.name.lower() == "script-opts" else p.parent
         data = uosc.load(base, path=str(p))
     else:
@@ -859,9 +927,9 @@ def api_uosc_save(body):
     p = Path(path)
     if p.name.lower() != "uosc.conf":
         return {"ok": False, "detail": "只能写 uosc.conf"}
-    if not _inside(p, _allowed_write_roots()):
-        return {"ok": False,
-                "detail": "只允许写入目标配置目录里的文件（安全限制）。"}
+    err = _require_inside(p, label="文件")
+    if err:
+        return err
     if not p.is_file():
         if body.get("create"):
             return uosc.create(p, newline=("\r\n" if os.name == "nt" else "\n"))
@@ -913,8 +981,19 @@ def api_report(body):
     """配置体检报告：完整版分析（上传文本或指定文件都行）。"""
     path = str(body.get("path", "") or "").strip()
     text = body.get("text")
-    if path and not Path(path).is_file():
-        return {"ok": False, "detail": f"找不到文件：{path}"}
+    if path:
+        p = Path(path)
+        if not p.is_file():
+            return {"ok": False, "detail": f"找不到文件：{path}"}
+        roots = _allowed_write_roots()
+        err = _require_inside(p, roots=roots, label="文件")
+        if err:
+            return err
+        # build_report 内部还会展开 include 链；先用同一根集合预检每一跳
+        chain, _count = load_chain(p, roots=roots)
+        if any(x.get("blocked") for n in chain for x in (n.get("missing") or [])):
+            return {"ok": False,
+                    "detail": "include 链指向目标配置目录之外，拒绝读取（安全限制）。"}
     if not path and not text:
         return {"ok": False, "detail": "既没有 path 也没有 text"}
     return build_report(path=path or None, text=text, name=body.get("name") or None)
@@ -931,11 +1010,18 @@ def api_vpy_fuse(body):
     vs_dir = Path(target) / "vs"
     paths = []
     for name in names:
+        if not isinstance(name, str) or not name.strip():
+            return {"ok": False, "detail": "脚本名必须是字符串"}
         p = Path(name)
         if not p.is_absolute():
             p = vs_dir / name
+        if p.suffix.lower() != ".vpy":
+            return {"ok": False, "detail": "只能融合 .vpy 脚本"}
         if not p.is_file():
             return {"ok": False, "detail": f"找不到脚本：{p}"}
+        err = _require_inside(p, label="脚本")
+        if err:
+            return err
         paths.append(p)
     result = fuse_files(paths, name=body.get("name") or None, note=body.get("note") or "")
     if not result.get("ok"):
@@ -1003,6 +1089,19 @@ def api_downloads(params):
     }
 
 
+def _check_install_target(raw, default_dir):
+    """一键安装目标校验：必须过 _looks_safe_target（允许尚未创建，#61）。
+
+    返回 (resolved_path, why, 原目标字符串)；不合格时 resolved_path 为 None。
+    """
+    raw = str(raw or "").strip()
+    target = raw or str(default_dir)
+    ok, why = _looks_safe_target(Path(target), require_exists=False)
+    if not ok:
+        return None, why, target
+    return Path(target).resolve(), "", target
+
+
 def api_install_plan(body=None):
     """一键装 mpv-lazy 的第一步：**只算不动**。
 
@@ -1011,21 +1110,32 @@ def api_install_plan(body=None):
     对用户磁盘动手必须是他显式点的动作，而且要先能预览。
     """
     from core.installer import plan_install, default_install_dir
-    body = body or {}
-    target = str(body.get("target", "") or "").strip() or str(default_install_dir())
+    body = body if isinstance(body, dict) else {}
+    target_path, why, target = _check_install_target(
+        body.get("target", ""), default_install_dir())
+    if target_path is None:
+        return {"ok": False, "detail": why, "target": target,
+                "default_dir": str(default_install_dir())}
     mirror = body.get("mirror") or "自动（直连 → 镜像）"
     try:
-        return dict(plan_install(target, mirror), ok=True,
+        return dict(plan_install(target_path, mirror), ok=True,
                     default_dir=str(default_install_dir()))
     except Exception as e:                       # noqa: BLE001
         return {"ok": False, "detail": f"读不到最新版本：{type(e).__name__}: {e}",
-                "target": target, "default_dir": str(default_install_dir())}
+                "target": str(target_path), "default_dir": str(default_install_dir())}
 
 
 def api_install_start(body):
     """发起一键安装（后台线程），立刻返回任务 id；进度用 /api/download/job 轮询。"""
     from core.installer import default_install_dir, run_install
-    target = str(body.get("target", "") or "").strip() or str(default_install_dir())
+    body = body if isinstance(body, dict) else {}
+    target_path, why, target = _check_install_target(
+        body.get("target", ""), default_install_dir())
+    if target_path is None:
+        return {"ok": False, "detail": why, "target": target}
+    # 显式 POST 选择/安装动作：经 _trust_target 登记（GET 分发期会被闸门拒绝）
+    if _trust_target(str(target_path), require_exists=False) is None:
+        return {"ok": False, "detail": _LAST_TARGET_ERROR or why, "target": target}
     mirror = body.get("mirror") or "自动（直连 → 镜像）"
 
     jid = _new_job("lazy-install", "mpv-lazy 一键安装")
@@ -1036,7 +1146,7 @@ def api_install_start(body):
                 _set_job(jid, percent=percent, stage=stage,
                          detail=f"[{stage}] {detail}" if detail else stage)
 
-            res = run_install(target, mirror_mode=mirror, progress=cb)
+            res = run_install(str(target_path), mirror_mode=mirror, progress=cb)
             _set_job(jid, state="ok" if res.get("ok") else "fail",
                      percent=100 if res.get("ok") else 0,
                      detail=res.get("detail", ""), result=res)
@@ -1046,7 +1156,7 @@ def api_install_start(body):
             _prune_jobs()
 
     threading.Thread(target=work, daemon=True).start()
-    return {"ok": True, "job": jid, "target": target}
+    return {"ok": True, "job": jid, "target": str(target_path)}
 
 
 def api_download_start(body):
@@ -1108,9 +1218,22 @@ def api_manifest_open(body):
     return {"ok": True, "path": str(p), "exists": p.is_file()}
 
 
-def api_download_check(body):
-    """发布前固定动作：把下载清单里的 URL 逐条验一遍。"""
-    return {"ok": True, "results": dlcenter.check_links()}
+# #68：外壳 /api 请求超时 120s，9 条 × 15s = 135s 会超时；留 30s 余量
+CHECK_BUDGET_SECONDS = 90
+
+
+def api_download_check(body=None):
+    """发布前固定动作：把下载清单里的 URL 逐条验一遍（总耗时有上界）。"""
+    body = body if isinstance(body, dict) else {}
+    kind = str(body.get("kind", "") or "")
+    budget = CHECK_BUDGET_SECONDS
+    try:
+        want = float(body.get("budget", budget))
+        if 1 <= want < budget:              # 只允许缩小预算，不许放大到超时
+            budget = want
+    except (TypeError, ValueError):
+        pass
+    return {"ok": True, "results": dlcenter.check_links(kind=kind, total_budget=budget)}
 
 
 def api_config_tidy(body):
@@ -1129,6 +1252,9 @@ def api_config_tidy(body):
     p = Path(path)
     if not p.is_file():
         return {"ok": False, "detail": f"找不到文件：{path}"}
+    err = _require_inside(p, label="文件")
+    if err:
+        return err
     try:
         from core.writer import tidy_conf_file
         r = tidy_conf_file(p, dry_run=not body.get("write"))
@@ -1216,6 +1342,9 @@ def api_presets_load(body):
     path = str(body.get("path", "") or "").strip()
     if not path:
         return {"ok": False, "detail": "没有给 path，也没有给 text"}
+    err = _require_inside(Path(path), label="预设文件")
+    if err:
+        return err
     ok, detail, preset = load_preset_file(path)
     return {"ok": ok, "detail": detail, "preset": preset if ok else None}
 
@@ -1272,6 +1401,9 @@ def api_annotate(body):
         p = Path(path)
         if not p.is_file():
             return {"ok": False, "detail": f"找不到文件：{path}"}
+        err = _require_inside(p, label="文件")
+        if err:
+            return err
         tf = textio.read(p)
         if tf is None:
             return {"ok": False, "detail": f"读不了这个文件：{path}"}
@@ -1288,6 +1420,9 @@ def api_annotate(body):
             return dict(out, ok=False, detail="没有给 path，无法写回；请改用另存为")
         write_back = bool(body.get("write_back"))
         target = Path(path) if write_back else Path(out_name_for(path))
+        err = _require_inside(target, label="输出文件")
+        if err:
+            return dict(out, **err)
         if target.exists() and not write_back and not body.get("overwrite"):
             return dict(out, ok=False,
                         detail=f"{target.name} 已存在；勾选覆盖或改个名字再来")
@@ -1409,9 +1544,11 @@ def api_scandirs_remove(body):
 # ---- 系统文件夹对话框（目标优先页的「浏览…」，设计见 docs/engineering/goal-first-ui.md）----
 # 对话框跑在自己的线程里：stdio 后端一次只答一个请求、外壳 120 s 超时，
 # 对话框要是堵住请求，别的调用全卡死。前端 start 一次，之后每 0.5 s 来取结果。
-_PICK = {"thread": None, "path": None, "error": None}
+# #68：结果（path/error）与「完成」事件必须同一把锁下原子发布，并用 token
+# 绑定每一轮对话框；否则上一轮的结果会串到新一轮，或 Event 先于结果可见。
+_PICK = {"thread": None, "path": None, "error": None, "token": 0, "done": None}
 _PICK_LOCK = threading.Lock()
-_PICK_DONE = threading.Event()
+_PICK_DONE = threading.Event()          # 仅兼容旧测试；实际状态以 _PICK["token"/"done"] 为准
 
 
 def _ask_directory(initial, title):
@@ -1430,6 +1567,7 @@ def _ask_directory(initial, title):
 
 def api_pickdir(body):
     """start=true 打开对话框（已开着就不重开）；之后每次最多等 0.5 s，done=false 表示还没选完。"""
+    body = body if isinstance(body, dict) else {}
     with _PICK_LOCK:
         t = _PICK["thread"]
         if body.get("start") and not (t and t.is_alive()):
@@ -1437,26 +1575,34 @@ def api_pickdir(body):
             title = T("选择 mpv 配置目录", "Choose the mpv config folder")
             initial = str(body.get("initial") or "").strip().strip('"')
             initial = initial if initial and Path(initial).is_dir() else ""
-            _PICK.update(path=None, error=None)
+            token = _PICK["token"] + 1
+            done = threading.Event()
+            _PICK.update(path=None, error=None, token=token, done=done)
             _PICK_DONE.clear()
 
             def work():
                 try:
                     p = _ask_directory(initial, title)
-                    _PICK["path"] = str(Path(p)) if p else ""
+                    path, err = (str(Path(p)) if p else ""), None
                 except Exception as e:      # 没装 Tk、没有桌面会话……
-                    _PICK["error"] = f"{type(e).__name__}: {e}"
-                finally:
-                    _PICK_DONE.set()
+                    path, err = None, f"{type(e).__name__}: {e}"
+                with _PICK_LOCK:
+                    # 已被新一轮 start 取代：旧结果不得污染新一轮
+                    if _PICK["token"] == token:
+                        _PICK["path"], _PICK["error"] = path, err
+                        done.set()
+                        _PICK_DONE.set()
 
             t = threading.Thread(target=work, daemon=True)
             _PICK["thread"] = t
             t.start()
         elif t is None:
             return {"ok": False, "detail": T("没有打开的文件夹对话框。", "No folder dialog is open.")}
-    _PICK_DONE.wait(0.5)
+        token, done = _PICK["token"], _PICK["done"]
+    if done is not None:
+        done.wait(0.5)
     with _PICK_LOCK:
-        if not _PICK_DONE.is_set():
+        if _PICK["token"] != token or not (done and done.is_set()):
             return {"ok": True, "done": False}
         _PICK["thread"] = None
         if _PICK["error"]:
@@ -1497,15 +1643,22 @@ def api_restore(body):
     p = Path(path)
     if not p.is_file():
         return {"ok": False, "detail": f"找不到备份：{path}"}
-    if not _inside(p, _allowed_write_roots()):
-        return {"ok": False,
-                "detail": "只允许回滚目标配置目录里的备份（安全限制）。"}
+    err = _require_inside(p, label="备份文件")
+    if err:
+        return err
     import re as _re
     m = _re.match(r"^(?P<orig>.+)\.bak-(?:\d{8}-\d{6}(?:-\d{3})?(?:-\d+)?)$", p.name)
     orig_name = m.group("orig") if m else (p.name[:-4] if p.name.endswith(".bak") else "")
-    if not orig_name:
+    # 派生目标不能是 . / .. 或带路径分隔符，也不能落到白名单外（#61）
+    if (not orig_name or orig_name in (".", "..")
+            or "/" in orig_name or "\\" in orig_name or ":" in orig_name):
         return {"ok": False, "detail": "这个文件名不像备份，拒绝操作"}
     dst = p.with_name(orig_name)
+    err = _require_inside(dst, label="目标文件")
+    if err:
+        return err
+    if not dst.is_file():
+        return {"ok": False, "detail": f"找不到要恢复的原文件：{orig_name}"}
     try:
         keep = backup_file(dst)
         textio.write_atomic(dst, p.read_bytes())
@@ -1523,14 +1676,11 @@ def api_analyze(body):
     if not text.strip():
         return {"ok": False, "detail": "没有内容可分析"}
     data = parse_config_text(text)
-    # 空值占位行（`vo=`）不算"已启用"，否则一份空壳模板会被评成"所有高档选项都开着"
-    active = [k for k in data["present"]
-              if str((data["values"] or {}).get(k, "")).strip()]
-    # 评分函数认识 shader:/memc: 前缀，这里把路径还原成它认识的写法
-    active += ["shader:" + Path(s).stem for s in data["shaders"]]
-    if data["memc"]:
-        active += ["memc:" + Path(data["memc"]).stem]
-    scores = score_active(active)
+    # #56 残余：与 core/report.py 共用 active_values_from_parsed 口径：
+    # 空值占位行不算启用、shader:/memc: 由共用构造器还原，显式关掉的值
+    # （interpolation=no / deband=no）由 score_active 跳过，面板与报告不再分叉。
+    active_values = active_values_from_parsed(data)
+    scores = score_active(active_values)
     overall = overall_score(scores)
     # 冲突检测要看全量键：界面不认识 linear-upscaling，但 mpv 认识
     issues, conflicts = full_check({"values": data["all_values"],
@@ -1538,7 +1688,7 @@ def api_analyze(body):
                                     "memc": data["memc"],
                                     "profiles": data["profiles"]})
     return {"ok": True, "scores": scores, "overall": overall, "grade": grade_of(overall),
-            "active": active, "shaders": data["shaders"], "memc": data["memc"],
+            "active": list(active_values), "shaders": data["shaders"], "memc": data["memc"],
             "issues": issues, "conflicts": conflicts}
 
 
@@ -1578,11 +1728,22 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(data, ensure_ascii=False))
 
     def _origin_ok(self):
-        """跨源防护：空 Origin（curl / 测试）放行，有值必须是本机同源。
+        """同源防护（GET / POST 共用）：Host 与 Origin 都必须是本机实际监听端口。
 
-        浏览器对 application/json 的跨站请求会先预检，但 text/plain 的"简单请求"
-        不会 —— 所以必须同时要求 Content-Type，两道一起才挡得住 CSRF。
+        空 Origin（curl / 测试）放行，但 Host 仍必须合法 —— 否则 DNS rebinding
+        可用 evil.example 指向 127.0.0.1 绕过 POST 的 Origin+Content-Type 防线。
+        Origin 有值时还必须与 Host 同主机、同端口，且不允许省略端口（issue #33）。
         """
+        port = self.server.server_address[1]
+        host = (self.headers.get("Host") or "").strip()
+        try:
+            h = urlparse("http://" + host)
+        except ValueError:
+            return False
+        if (h.hostname not in self._ORIGIN_HOSTS or h.port != port
+                or h.username or h.password or h.path not in ("", "/")
+                or h.query or h.fragment):
+            return False
         origin = (self.headers.get("Origin") or "").strip()
         if not origin:
             return True
@@ -1590,9 +1751,14 @@ class Handler(BaseHTTPRequestHandler):
             u = urlparse(origin)
         except ValueError:
             return False
-        if u.scheme not in ("http", "https") or u.hostname not in self._ORIGIN_HOSTS:
+        if (u.scheme not in ("http", "https")
+                or u.hostname not in self._ORIGIN_HOSTS
+                or u.port != port
+                or u.hostname != h.hostname
+                or u.username or u.password or u.path not in ("", "/")
+                or u.query or u.fragment):
             return False
-        return u.port in (None, self.server.server_address[1])
+        return True
 
     def _reject(self, code, detail):
         self.close_connection = True
@@ -1613,9 +1779,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
-        path = parsed.path
+        # 先 unquote 再判断：含中文/空格的百分号编码静态资源要能取到，
+        # 编码过的 ../ 与 API 路径也才能在统一守卫下被判清（#61）。
+        path = unquote(parsed.path)
         # API 名字空间交给 dispatch；其它一律当静态文件
         if path.startswith("/api/"):
+            if not self._origin_ok():
+                return self._reject(403, "拒绝跨源请求（Origin / Host 不是本机同源）")
             query = {k: v[0] for k, v in parse_qs(parsed.query).items() if v}
             return self._reply(api.dispatch(
                 api.Request(path=path, method="GET", query=query)))
@@ -1634,7 +1804,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self._origin_ok():
-            return self._reject(403, "拒绝跨源请求（Origin 不是本机同源）")
+            return self._reject(403, "拒绝跨源请求（Origin / Host 不是本机同源）")
         ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         if ctype != "application/json":
             return self._reject(415, "只接受 Content-Type: application/json")
@@ -1653,13 +1823,18 @@ class Handler(BaseHTTPRequestHandler):
             if length > self.MAX_BODY:
                 return self._reject(
                     413, f"请求体超过 {self.MAX_BODY // (1 << 20)} MB 上限")
-        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            raw = self.rfile.read(length) if length else b"{}"
+        except OSError:
+            return self._reject(400, "读取请求体失败")
         try:
             body = json.loads(raw.decode("utf-8") or "{}")
-        except ValueError:
+        except (ValueError, RecursionError):
             body = None          # dispatch 会补成 {}，保持重构前的宽容行为
+        if body is not None and not isinstance(body, dict):
+            return self._reject(400, "请求体必须是 JSON 对象")
         return self._reply(api.dispatch(
-            api.Request(path=urlparse(self.path).path, method="POST", body=body)))
+            api.Request(path=unquote(urlparse(self.path).path), method="POST", body=body)))
 
 
 def free_port():

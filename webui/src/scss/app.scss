@@ -238,6 +238,11 @@ kbd { min-width: 28px; height: 28px; padding: 0 9px; display: inline-flex; align
   padding: 10px 10px 10px 18px; border: 1px solid var(--ok-line); border-radius: $radius-md; background: var(--ok-bg); color: var(--ok-text); box-shadow: 0 12px 32px rgba(0,0,0,.35); }
 .toast.err { border-color: var(--bad); background: var(--bad-bg); color: var(--bad); }
 .toast button { height: 34px; padding: 0 14px; border: 0; border-radius: $radius-sm; background: rgba(127,127,127,.18); color: inherit; font-weight: 600; cursor: pointer; }
+/* 后端离线横幅（api.js showOffline 注入；app.html 也启用了后端巡检，issue #45） */
+.offline-banner { position: fixed; top: 0; left: 0; right: 0; z-index: 80; display: flex; align-items: center; gap: 10px;
+  padding: 10px 14px; background: var(--bad-bg); border-bottom: 1px solid var(--bad); color: var(--bad); font-size: 13px; }
+.offline-banner .ob-text { flex: 1; }
+.offline-banner .ob-retry { padding: 4px 12px; border: 1px solid var(--bad); border-radius: $radius-sm; background: transparent; color: inherit; cursor: pointer; }
 .page-in { animation: page-in .16s ease-out; }
 @keyframes page-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .page-in { animation: none; } }

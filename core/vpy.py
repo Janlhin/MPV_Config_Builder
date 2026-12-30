@@ -50,7 +50,7 @@ NOT_FUSABLE = {
     "MIX_UVR": "人声/伴奏分离，属于音频处理，不能拼进视频链",
 }
 
-# 角色与原因的英文对照（T14）。缺键回退中文。
+# 角色与原因的英/德对照（#58，按 de→en→zh 回退）。
 ROLE_EN = {
     "deint": "Deinterlace",
     "denoise": "Denoise",
@@ -59,21 +59,32 @@ ROLE_EN = {
     "other": "Other",
     "unfusable": "Audio processing",
 }
+ROLE_DE = {
+    "deint": "Deinterlacing",
+    "denoise": "Entrauschen",
+    "superres": "Upscaling",
+    "memc": "Bildinterpolation",
+    "other": "Sonstiges",
+    "unfusable": "Audioverarbeitung",
+}
 NOT_FUSABLE_EN = {
     "MIX_UVR": "Vocal/accompaniment separation is audio processing; it cannot be fused into the video chain",
+}
+NOT_FUSABLE_DE = {
+    "MIX_UVR": "Gesang/Begleitung-Trennung ist Audioverarbeitung und kann nicht in die Videokette eingefügt werden",
 }
 
 
 def script_role(path):
-    """按文件名判断脚本干什么用，返回 (role_id, 中文名, 顺序)。"""
+    """按文件名判断脚本干什么用，返回 (role_id, 本地化名, 顺序)。"""
     name = Path(path).stem.upper()
     for prefix, why in NOT_FUSABLE.items():
         if name.startswith(prefix):
-            return "unfusable", T("音频处理", ROLE_EN["unfusable"]), 99
+            return "unfusable", T("音频处理", ROLE_EN["unfusable"], ROLE_DE["unfusable"]), 99
     for rid, label, order, hints in ROLES:
         if any(h in name for h in hints):
-            return rid, T(label, ROLE_EN.get(rid, label)), order
-    return "other", T("其它", ROLE_EN["other"]), 4
+            return rid, T(label, ROLE_EN.get(rid, label), ROLE_DE.get(rid)), order
+    return "other", T("其它", ROLE_EN["other"], ROLE_DE["other"]), 4
 
 
 def unfusable_reason(path):
@@ -81,7 +92,7 @@ def unfusable_reason(path):
     name = Path(path).stem.upper()
     for prefix, why in NOT_FUSABLE.items():
         if name.startswith(prefix):
-            return T(why, NOT_FUSABLE_EN.get(prefix, why))
+            return T(why, NOT_FUSABLE_EN.get(prefix, why), NOT_FUSABLE_DE.get(prefix))
     return ""
 
 
@@ -203,27 +214,54 @@ def safe_ident(stem):
 
 
 def plan_fusion(scripts):
-    """按角色给出融合顺序，返回 (有序列表, 警告列表)。"""
+    """按角色给出融合顺序，返回 (有序列表, 警告列表)。
+
+    告警计数用语言无关的 `role`，不用本地化 `label`（#44：英文/德文下重复
+    补帧/超分告警曾完全失效）。
+    """
     items, warnings = [], []
     for s in scripts:
         rid, label, order = script_role(s.get("path", "") or s.get("stem", ""))
         if rid == "unfusable":
-            warnings.append(f"{s.get('name')} 不能融合：{unfusable_reason(s.get('path', ''))}")
+            warnings.append(T("{name} 不能融合：{reason}",
+                              "{name} cannot be fused: {reason}",
+                              "{name} kann nicht fusioniert werden: {reason}"
+                              ).format(name=s.get("name"),
+                                       reason=unfusable_reason(s.get("path", ""))))
             continue
         items.append({"script": s, "role": rid, "label": label, "order": order})
     items.sort(key=lambda x: (x["order"], x["script"].get("name", "")))
 
-    labels = [x["label"] for x in items]
-    if labels.count("补帧") > 1:
-        warnings.append("选了多个补帧脚本：同一时刻只需要一个，融合后帧率会被插两次，建议只留一个。")
-    if labels.count("超分") > 1:
-        warnings.append("选了多个超分脚本：连续放大两轮既慢又容易出振铃，建议只留一个。")
+    roles = [x["role"] for x in items]
+    if roles.count("memc") > 1:
+        warnings.append(T(
+            "选了多个补帧脚本：同一时刻只需要一个，融合后帧率会被插两次，建议只留一个。",
+            "Multiple frame interpolation (MEMC) scripts selected: only one is needed at a time; "
+            "interpolating twice doubles the frame rate and load. Keep just one.",
+            "Mehrere Bildinterpolationsskripte (MEMC) ausgewählt: es wird nur eines gleichzeitig "
+            "benötigt; doppelte Interpolation verdoppelt Bildrate und Last. Bitte nur eines behalten."))
+    if roles.count("superres") > 1:
+        warnings.append(T(
+            "选了多个超分脚本：连续放大两轮既慢又容易出振铃，建议只留一个。",
+            "Multiple upscaling scripts selected: upscaling twice is slow and tends to cause "
+            "ringing artifacts. Keep just one.",
+            "Mehrere Upscaling-Skripte ausgewählt: zweimaliges Hochskalieren ist langsam und "
+            "erzeugt leicht Ringartefakte. Bitte nur eines behalten."))
     for x in items:
         s = x["script"]
         if not s.get("has_output"):
-            warnings.append(f"{s.get('name')} 里没找到 clip.set_output()，可能不是标准模板，融合结果需要自己看一眼。")
+            warnings.append(T(
+                "{name} 里没找到 clip.set_output()，可能不是标准模板，融合结果需要自己看一眼。",
+                "No clip.set_output() found in {name}; it may not use the standard template. "
+                "Check the fused result yourself.",
+                "Kein clip.set_output() in {name} gefunden; möglicherweise kein Standard-Template. "
+                "Bitte das Ergebnis selbst prüfen.").format(name=s.get("name")))
         if s.get("unknown"):
-            warnings.append(f"{s.get('name')} 有 {len(s['unknown'])} 行没看懂，已原样保留。")
+            warnings.append(T(
+                "{name} 有 {count} 行没看懂，已原样保留。",
+                "{name} has {count} lines this tool could not parse; kept verbatim.",
+                "{name} enthält {count} nicht erkannte Zeilen; unverändert übernommen."
+                ).format(name=s.get("name"), count=len(s["unknown"])))
     return items, warnings
 
 
@@ -231,18 +269,26 @@ def build_fused(scripts, source_paths=None, note=""):
     """生成融合脚本文本。scripts 是 parse_script() 的结果列表。"""
     items, warnings = plan_fusion(scripts)
     if not items:
-        return {"ok": False, "detail": "没有可融合的脚本", "warnings": warnings}
+        return {"ok": False,
+                "detail": T("没有可融合的脚本", "No fusable scripts",
+                            "Keine fusionierbaren Skripte"),
+                "warnings": warnings}
 
     lines = [
         "# " + "=" * 58,
         f"# {MARKER}",
-        "# 源脚本（按执行顺序）：",
+        "# " + T("源脚本（按执行顺序）：", "Source scripts (execution order):",
+                 "Quellskripte (Ausführungsreihenfolge):"),
     ]
     for x in items:
         lines.append(f"#   {x['script'].get('name')}　（{x['label']}）")
     lines += [
-        f"# 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
-        "# 想撤销：删掉本文件，把 mpv.conf 里的 vf 指回原来的单个脚本即可",
+        "# " + T("生成时间：{when}", "Generated at: {when}", "Erstellt am: {when}").format(
+            when=datetime.now().strftime('%Y-%m-%d %H:%M:%S')),
+        "# " + T("想撤销：删掉本文件，把 mpv.conf 里的 vf 指回原来的单个脚本即可",
+                 "To undo: delete this file and point vf in mpv.conf back to the original script",
+                 "Zum Rückgängigmachen: diese Datei löschen und vf in mpv.conf wieder auf das "
+                 "ursprüngliche Skript setzen"),
         "# " + "=" * 58,
     ]
     if note:
@@ -263,13 +309,20 @@ def build_fused(scripts, source_paths=None, note=""):
         lines += inits
     lines.append("")
 
-    used = {}
+    # 全局已用函数名集合去重（#59）：`X.vpy ×2 + X_2.vpy` 曾两度生成 `_mb_X_2`，
+    # 后一个定义覆盖前一个，一个阶段被静默丢掉。
+    used_names = set()
     calls = []
     for x in items:
         s = x["script"]
         base = safe_ident(s.get("stem") or s.get("name"))
-        used[base] = used.get(base, 0) + 1
-        fname = f"_mb_{base}" if used[base] == 1 else f"_mb_{base}_{used[base]}"
+        fname = f"_mb_{base}"
+        if fname in used_names:
+            n = 2
+            while f"_mb_{base}_{n}" in used_names:
+                n += 1
+            fname = f"_mb_{base}_{n}"
+        used_names.add(fname)
         head = [f"# ---- {s.get('name')}（{x['label']}）" + "-" * 4]
         for h in s["header"]:
             head.append("# " + h.lstrip("# ").rstrip())
@@ -296,7 +349,9 @@ def build_fused(scripts, source_paths=None, note=""):
         lines.append("    return clip")
         calls.append((fname, x["label"]))
 
-    lines += ["", "", "# " + "=" * 58, "# 主流程：按角色顺序串起来", "# " + "=" * 58,
+    lines += ["", "", "# " + "=" * 58,
+              "# " + T("主流程：按角色顺序串起来", "Main flow: chained in role order",
+                       "Hauptablauf: in Rollenreihenfolge verkettet"), "# " + "=" * 58,
               "clip = video_in"]
     for fname, label in calls:
         lines.append(f"clip = {fname}(clip)          # {label}")
@@ -312,20 +367,40 @@ def check_syntax(text):
     """用 compile() 做一次语法体检（不执行，所以不需要装 VapourSynth）。"""
     try:
         compile(text, "<fused.vpy>", "exec")
-        return {"ok": True, "detail": "语法检查通过"}
+        return {"ok": True, "detail": T("语法检查通过", "Syntax check passed",
+                                        "Syntaxprüfung bestanden")}
     except SyntaxError as e:
-        return {"ok": False, "detail": f"第 {e.lineno} 行语法有问题：{e.msg}"}
+        return {"ok": False,
+                "detail": T("第 {line} 行语法有问题：{msg}",
+                            "Syntax error on line {line}: {msg}",
+                            "Syntaxfehler in Zeile {line}: {msg}"
+                            ).format(line=e.lineno, msg=e.msg)}
 
 
-def fuse_files(paths, name=None, note=""):
-    """读文件 → 融合 → 返回结果（不写盘）。"""
+MAX_SCRIPT_BYTES = 2 * 1024 * 1024
+
+
+def fuse_files(paths, name=None, note="", max_bytes=MAX_SCRIPT_BYTES):
+    """读文件 → 融合 → 返回结果（不写盘）。
+
+    每个脚本有大小上限，避免大文件被整个读进融合文本随 API 响应返回（issue #34）。
+    """
     scripts = []
     for p in paths:
         path = Path(p)
         try:
+            if path.stat().st_size > max_bytes:
+                return {"ok": False,
+                        "detail": T("脚本超过 {mb}MB，拒绝融合：{name}",
+                                    "Script exceeds {mb} MB; refusing to fuse: {name}",
+                                    "Skript überschreitet {mb} MB; Fusion abgelehnt: {name}"
+                                    ).format(mb=max_bytes // (1 << 20), name=path.name)}
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError as e:
-            return {"ok": False, "detail": f"读不了 {path.name}：{e}"}
+            return {"ok": False,
+                    "detail": T("读不了 {name}：{e}", "Cannot read {name}: {e}",
+                                "{name} kann nicht gelesen werden: {e}"
+                                ).format(name=path.name, e=e)}
         scripts.append(parse_script(text, path))
     result = build_fused(scripts, note=note)
     stem = name or "fused"
@@ -334,30 +409,62 @@ def fuse_files(paths, name=None, note=""):
 
 
 def write_fused(target_dir, result, overwrite=False):
-    """把融合结果写到 <target_dir>/_mb_xxx.vpy。安全规则：只覆盖自己生成的 _mb_ 文件。"""
+    """把融合结果写到 <target_dir>/_mb_xxx.vpy。安全规则：只覆盖自己生成的 _mb_ 文件。
+
+    #59：文件名必须留在目标目录内（禁止 `..` / 绝对路径 / 符号链接越出），
+    备份失败必须中止，不能静默吞掉。
+    """
     if not result.get("ok"):
-        return {"ok": False, "detail": result.get("detail") or "融合结果不合法，没有写文件"}
+        return {"ok": False,
+                "detail": result.get("detail") or T("融合结果不合法，没有写文件",
+                                                    "Invalid fusion result; no file written",
+                                                    "Ungültiges Fusionsergebnis; keine Datei geschrieben")}
     d = Path(target_dir)
     if not d.is_dir():
-        return {"ok": False, "detail": f"目标目录不存在：{d}"}
-    path = d / result["filename"]
+        return {"ok": False, "detail": T("目标目录不存在：{d}",
+                                         "Target folder does not exist: {d}",
+                                         "Zielverzeichnis existiert nicht: {d}").format(d=d)}
+    filename = str(result.get("filename") or "")
+    if not filename or Path(filename).name != filename:
+        return {"ok": False, "detail": T("文件名不合法：{name}",
+                                         "Invalid file name: {name}",
+                                         "Ungültiger Dateiname: {name}").format(name=filename)}
+    base = d.resolve()
+    path = (base / filename).resolve()
+    try:
+        path.relative_to(base)
+    except ValueError:
+        return {"ok": False, "detail": T("拒绝写到目标目录之外：{name}",
+                                         "Refusing to write outside the target folder: {name}",
+                                         "Schreiben außerhalb des Zielordners verweigert: {name}"
+                                         ).format(name=filename)}
     if path.exists():
         old = path.read_text(encoding="utf-8", errors="replace")
         if MARKER not in old and not overwrite:
             return {"ok": False,
-                    "detail": f"{path.name} 已存在，而且不是本工具生成的，拒绝覆盖"}
+                    "detail": T("{name} 已存在，而且不是本工具生成的，拒绝覆盖",
+                                "{name} already exists and was not created by this tool; "
+                                "refusing to overwrite",
+                                "{name} existiert bereits und stammt nicht von diesem Tool; "
+                                "Überschreiben verweigert").format(name=path.name)}
         if not overwrite:
             backup = path.with_name(path.name + ".bak")
             try:
                 textio.write_atomic(backup, old.encode("utf-8"))
-            except OSError:
-                pass
+            except OSError as e:
+                return {"ok": False,
+                        "detail": T("备份 {name} 失败，已中止写入：{e}",
+                                    "Failed to back up {name}; write aborted: {e}",
+                                    "Sicherung von {name} fehlgeschlagen; Schreiben abgebrochen: {e}"
+                                    ).format(name=path.name, e=e)}
     try:
         textio.write_atomic(path, result["text"].encode("utf-8"))
     except OSError as e:
-        return {"ok": False, "detail": f"写入失败：{e}"}
+        return {"ok": False, "detail": T("写入失败：{e}", "Write failed: {e}",
+                                         "Schreiben fehlgeschlagen: {e}").format(e=e)}
     return {"ok": True, "path": str(path), "name": path.name,
-            "detail": f"已生成 {path.name}"}
+            "detail": T("已生成 {name}", "Generated {name}",
+                        "{name} erstellt").format(name=path.name)}
 
 
 __all__ = ["parse_script", "plan_fusion", "build_fused", "fuse_files", "write_fused",

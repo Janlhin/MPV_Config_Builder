@@ -195,8 +195,9 @@ class ConfigSyntaxTest(unittest.TestCase):
                          'vf = vapoursynth="~~/vs/MEMC_RIFE_NV.vpy"')
         self.assertEqual(format_option_line("vf", 'vapoursynth="C:/my dir/a b.vpy"'),
                          'vf = vapoursynth="C:/my dir/a b.vpy"')
-        # 其它键照旧：值里有引号就整体加
-        self.assertEqual(format_option_line("sub-font", 'a"b'), 'sub-font = "a"b"')
+        # issue #35：未转义的内嵌引号一律 ValueError 拒绝，不再生成 'sub-font = "a"b"'
+        with self.assertRaises(ValueError):
+            format_option_line("sub-font", 'a"b')
         self.assertFalse(needs_quotes('"#FFD766"'))
 
     def test_color_values_are_written_quoted(self):

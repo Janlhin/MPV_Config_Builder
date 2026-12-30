@@ -5,7 +5,7 @@
 
 Development records are not kept here. Where to find them:
 
-- Work not yet done and decisions already made (with reasons) → `TASKS.md` and `DECISIONS.md`
+- Work not yet done → GitHub Issues; frozen historical decisions (with reasons) → [`DECISIONS.md` (archived)](../../_archive/legacy-governance-2026-11-25/DECISIONS.md); active decisions → [`docs/adr/`](../../adr/README.md)
 - Conclusions from real testing (the pitfalls we hit) → the "measured criteria" section of [`docs/engineering/pitfalls.md`](../../engineering/pitfalls.md)
 - Process, "what we were thinking back then" → git history (`git log`)
 
@@ -95,7 +95,7 @@ immediately — preview and config read the same state, so "the preview looked r
 ### 2.4 Complete Edition (Advanced plus the following)
 
 - **The full mpv option library**: 829 entries, of which **813 can be written into a config**
-  (16 command-line-only entries filtered out), **714 have Chinese descriptions** (726 originally, 12 removed with the command-line items)
+  (16 command-line-only entries filtered out), **715 have Chinese descriptions** (727 originally, 12 removed with the command-line items)
 - The full library page supports search, filtering by 24 groups, and paging; there are also **117 curated items** as quick everyday entry points
 - Custom layer: add options the library does not have, written through as-is
 - Multi-script fusion: combine super-resolution + frame interpolation into a single `.vpy`
@@ -113,10 +113,11 @@ immediately — preview and config read the same state, so "the preview looked r
 5. **"About / Acknowledgments" entry**: reachable from all four modes (bottom of the sidebar); the text is in [acknowledgments.md](../zh-CN/acknowledgments.md)
 6. **Hell mode has no guardrails**: no validation, no explanations; the only thing kept is the `.bak` backup before writing (the safety floor)
 
-### 2.6 What Each of the Nine Pages Does
+### 2.6 What Each of the Ten Pages Does
 
 | Page | File | What it does |
 |---|---|---|
+| Goal-first workbench | `app.html` | Goal-first UI (main entry in the Tauri shell), with quick health check, shaders and backups |
 | Mode selection | `index.html` | Pick a mode; local directories and versions at a glance; direct links to the 9 combinations; health-check entry |
 | Basic mode | `basic.html` | Four-question wizard → preview → one-click generate |
 | Advanced mode | `advanced.html` | Common parameters, shader chain (reorderable), frame interpolation single-choice and fusion, presets, combinations, scan, read/write |
@@ -142,14 +143,16 @@ We are touching the user's files, so every item below has code and tests behind 
 
 ## 3. Development Roadmap (long-term direction)
 
-> This section records only **direction and gates**; concrete actions and status live in `TASKS.md`, and reasons live in `DECISIONS.md`.
+> This section records only **direction and gates**; concrete actions and status live in GitHub Issues,
+> historical reasons in [`DECISIONS.md` (archived)](../../_archive/legacy-governance-2026-11-25/DECISIONS.md),
+> and active decisions in [`docs/adr/`](../../adr/README.md).
 
 - **Current stage: 0.x ("still building")**. The 1.0.0 gate = installer pipeline restored (Tauri-side `bundle.active` + backend
   sidecar) + custom title bar / native menu / single-instance lock completed + English UI usable.
 - **Web edition (item 12)**: **stopped** (user decision, 2026-11-17). The slices already landed (`pages.yml`, static category layer,
   read-only expert, guide fallback, index banner, redirect page) stay as they are; no deeper degradation of the four pages, and no Pages requirement.
-- **Switching the backend to Rust (T17, evaluated)**: the conclusion is option B — replace `core/` + the HTTP layer with Rust, leave the 9 pages and 48 endpoints alone;
+- **Switching the backend to Rust (T17, evaluated)**: the conclusion is option B — replace `core/` + the HTTP layer with Rust, leave the 10 pages and 50 endpoints alone;
   three phases (spike → move module by module with Python as the oracle → switch the default and delete Python). **Code untouched, waiting for a go-ahead**;
-  the conclusion and cost accounting are in the 2026-11-17 entry of `DECISIONS.md`.
+  the conclusion and cost accounting are in the 2026-11-17 entry of [`DECISIONS.md` (archived)](../../_archive/legacy-governance-2026-11-25/DECISIONS.md).
 - **Not doing**: macOS / Linux builds, auto-update, buying a code-signing certificate, whole-disk shader scanning —
-  reasons are in the 2026-09-14 entry of `DECISIONS.md`.
+  reasons are in the 2026-09-14 entry of [`DECISIONS.md` (archived)](../../_archive/legacy-governance-2026-11-25/DECISIONS.md).

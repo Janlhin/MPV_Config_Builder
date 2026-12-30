@@ -187,7 +187,7 @@ def resolve_combo(combo, catalog):
             shaders.append(s_paths[hit])
             s_names.remove(hit)
         else:
-            missing.append("、".join(slot))
+            missing.append(T("、", " or ", " oder ").join(slot))
 
     memc = ""
     for slot in combo.get("memc_slots", []):
@@ -199,7 +199,7 @@ def resolve_combo(combo, catalog):
         if hit:
             memc = m_paths[hit]
             break
-        missing.append("、".join(slot))
+        missing.append(T("、", " or ", " oder ").join(slot))
     return shaders, memc, missing
 
 

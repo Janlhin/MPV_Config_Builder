@@ -39,10 +39,15 @@ BROWSER_CANDIDATES = (
 
 
 def find_browser():
+    """返回浏览器路径；没有就返回 None，由调用方决定跳过还是失败。
+
+    旧版在这里 sys.exit，会把 `verify.py all` 整个中断（#48）：缺浏览器是
+    「未验证」，应该记成 ⏭ 跳过并继续跑后面的检查，而不是让门禁崩溃。
+    """
     for c in BROWSER_CANDIDATES:
         if os.path.exists(c):
             return c
-    sys.exit("没找到 Edge / Chrome —— 这个验证需要本机有一个 Chromium 内核浏览器")
+    return None
 
 
 class CDP:
@@ -136,8 +141,11 @@ def launch(port, window="1440,900", headless=True):
     固定 `--lang=zh-CN`：界面断言按中文写，测试只要一个确定的环境；
     真实桌面壳首启仍跟随系统（见 i18n.js 的 detectSystemLang）。
     """
+    browser = find_browser()
+    if not browser:
+        raise RuntimeError("没找到 Edge / Chrome —— 这个验证需要本机有一个 Chromium 内核浏览器")
     profile = tempfile.mkdtemp(prefix="dsh-cdp-")
-    args = [find_browser()]
+    args = [browser]
     if headless:
         args.append("--headless=new")
     args += [f"--remote-debugging-port={port}", f"--user-data-dir={profile}",
@@ -210,23 +218,52 @@ def stop(proc):
 
 
 class Checker:
-    """把 ✅/❌ 那套收集起来，最后统一判定（至少有一个 ❌ 就非零退出）。"""
+    """把 ✅/❌/⏭/⚠ 四类结果收集起来，最后统一判定。
+
+    #48：跳过与警告**不计入 passed**，也不得显示为 ✅ 通过；
+    只有真实失败（❌）才让 done() 返回非零。汇总按「通过 N · 跳过 M ·
+    警告 K · 失败 J」逐类列出，让门禁的绿灯能区分「验证通过」与「未验证」。
+    """
 
     def __init__(self):
+        self.passed = []
+        self.skipped = []
+        self.warned = []
         self.fails = []
 
+    def add(self, label, ok, detail=""):
+        ok = bool(ok)
+        print(("  ✅ " if ok else "  ❌ ") + label + (f"  {detail}" if detail else ""))
+        (self.passed if ok else self.fails).append(label)
+        return ok
+
     def __call__(self, label, cond, detail=""):
-        print(("  ✅ " if cond else "  ❌ ") + label + (f"  {detail}" if detail else ""))
-        if not cond:
-            self.fails.append(label)
-        return bool(cond)
+        return self.add(label, cond, detail)
+
+    def skip(self, label, detail=""):
+        print("  ⏭  " + label + (f"  {detail}" if detail else ""))
+        self.skipped.append(label)
+        return False
+
+    def warn(self, label, detail=""):
+        print("  ⚠  " + label + (f"  {detail}" if detail else ""))
+        self.warned.append(label)
+        return False
 
     def done(self):
         print()
+        counts = (f"通过 {len(self.passed)} · 跳过 {len(self.skipped)} · "
+                  f"警告 {len(self.warned)} · 失败 {len(self.fails)}")
         if self.fails:
-            print(f"❌ {len(self.fails)} 项没过：")
+            print(f"❌ {counts}：")
             for f in self.fails:
                 print("   - " + f)
             return 1
-        print("✅ 全部通过")
+        if self.warned:
+            print(f"⚠ {counts}（警告不得视为通过）")
+            return 0
+        if self.skipped:
+            print(f"⏭ {counts}（跳过项未验证）")
+            return 0
+        print(f"✅ {counts}")
         return 0

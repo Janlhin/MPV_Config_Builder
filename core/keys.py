@@ -23,13 +23,20 @@ from . import loader, textio
 from .i18n import T, get_lang
 from .paths import data_dir
 
-# 内置键位表分组名的英文对照（T14）。全库只有这 5 个去重值；缺键回退中文。
+# 内置键位表分组名的英/德对照（#58）。全库只有这 5 个去重值；缺键按 de→en→zh 回退。
 LABEL_EN = {
     "mpv 内置": "mpv built-in",
     "输入区": "Input area",
     "显示/隐藏": "Show/hide",
     "编码模式": "Encoding mode",
     "内置脚本 window-controls": "Built-in script window-controls",
+}
+LABEL_DE = {
+    "mpv 内置": "mpv integriert",
+    "输入区": "Eingabebereich",
+    "显示/隐藏": "Anzeigen/Verbergen",
+    "编码模式": "Codierungsmodus",
+    "内置脚本 window-controls": "Integriertes Skript window-controls",
 }
 
 # 打包后 data/ 在解包目录里，不能用 __file__ 推（见 core/paths.py）
@@ -55,10 +62,10 @@ def load_defaults():
     except (OSError, ValueError):
         return []
     rows = data.get("bindings") or []
-    if get_lang() == "en":
-        for r in rows:
-            if isinstance(r, dict) and r.get("label") in LABEL_EN:
-                r["label"] = LABEL_EN[r["label"]]
+    for r in rows:
+        if isinstance(r, dict) and r.get("label") in LABEL_EN:
+            label = r["label"]
+            r["label"] = T(label, LABEL_EN[label], LABEL_DE.get(label))
     return rows
 
 
@@ -89,10 +96,40 @@ def db_status():
 
 # ---------------------------------------------------------------- 解析
 
+def _find_comment_sep(body):
+    """找引号外、前面是空白的 `#!` 分隔符（#43）；有多个时取最后一个合法位置。
+
+    mpv 命令参数里可以合法含 `#!`（例如 `show-text "tag #! demo"`），
+    直接 `body.find("#!")` 会把引号内的内容当成工具注释，保存即损坏命令。
+    """
+    quote = ""
+    last = -1
+    i, n = 0, len(body)
+    while i < n:
+        ch = body[i]
+        if quote:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+        elif ch == "#" and body.startswith(COMMENT_SEP, i):
+            after = i + len(COMMENT_SEP)
+            if (i == 0 or body[i - 1].isspace()) and (
+                    after == n or body[after].isspace()):
+                last = i
+                i = after
+                continue
+        i += 1
+    return last
+
+
 def _split_comment(body):
     """把 `键 命令  #! 说明` 拆开。返回 (键, 命令, 说明)。"""
     comment = ""
-    idx = body.find(COMMENT_SEP)
+    idx = _find_comment_sep(body)
     if idx >= 0:
         comment = body[idx + len(COMMENT_SEP):].strip()
         body = body[:idx]
@@ -141,7 +178,7 @@ def parse_input_conf(text):
         if off and _empty_key_column(body):
             # mpv-lazy 的「只有命令、没绑键」写法：# + 对齐空格 + 命令
             key, cmd, comment = "", body.strip(), ""
-            idx = cmd.find(COMMENT_SEP)
+            idx = _find_comment_sep(cmd)
             if idx >= 0:
                 comment = cmd[idx + len(COMMENT_SEP):].strip()
                 cmd = cmd[:idx].strip()
@@ -179,13 +216,21 @@ def render_rows(rows, align=None):
         return orig == now
 
     if align is None:
+        # 从**全部** bind 行的原文判断对齐：新增行 raw 为空、已有行大多未改动，
+        # 只看改动行会把对齐文件里的新绑定排成不对齐（issue #68 / R3-I11）。
         align = any(re.match(r"^\S+\s{2,}\S", (r.get("raw") or ""))
-                    for r in rows if r.get("kind") == "bind" and not unchanged(r))
+                    for r in rows if r.get("kind") == "bind" and r.get("raw"))
     width = KEYCOL if align else 1
     if align:
         for r in rows:
-            if r.get("kind") == "bind" and r.get("key"):
+            if r.get("kind") != "bind":
+                continue
+            if r.get("key"):
                 width = max(width, len(r["key"]) + 1)
+            # 未改动行按原样写回，列宽要照原文里实际的键列宽度对齐
+            m = re.match(r"^(\S+)(\s{2,})\S", r.get("raw") or "")
+            if m:
+                width = max(width, len(m.group(1)) + len(m.group(2)))
     out = []
     for r in rows:
         if r.get("kind") != "bind":
@@ -219,7 +264,8 @@ def resolve_input_files(target):
         values = eff.get("values") or {}
         conf = str(values.get("input-conf", "")).strip()
         if conf:
-            source = T("mpv.conf 里的 input-conf", "input-conf set in mpv.conf")
+            source = T("mpv.conf 里的 input-conf", "input-conf set in mpv.conf",
+                       "input-conf in mpv.conf")
             for part in loader.split_mpv_list(conf):
                 active.append(_resolve_conf_path(part, base))
     except Exception:
@@ -227,7 +273,8 @@ def resolve_input_files(target):
     default = base / "input.conf"
     if default.is_file():
         active.append(default)
-        source = source or T("默认的 input.conf", "The default input.conf")
+        source = source or T("默认的 input.conf", "The default input.conf",
+                             "Die Standard-datei input.conf")
     for p in sorted(base.glob("input*.conf")):
         available.append(p)
     for p in active:
@@ -266,8 +313,12 @@ def load_keymap(target):
     main = next((f for f in files if f["active"]), files[0] if files else None)
     warnings = []
     if not files:
-        warnings.append("目标目录里没有 input.conf，也没有 input-conf 指定的文件 —— "
-                        "保存时会新建一个 input.conf。")
+        warnings.append(T("目标目录里没有 input.conf，也没有 input-conf 指定的文件 —— "
+                          "保存时会新建一个 input.conf。",
+                          "No input.conf or input-conf target in the folder — "
+                          "a new input.conf will be created on save.",
+                          "Keine input.conf und keine input-conf-Zieldatei im Ordner — "
+                          "beim Speichern wird eine neue input.conf erstellt."))
     if main:
         warns = conflicts(main["rows"])
         warnings += warns
@@ -278,24 +329,51 @@ def load_keymap(target):
             # R-24：正在改自带键位表时提醒一句（升级会被覆盖）
             "needs_promote": bool(main and needs_promote(main["path"])),
             "promote_name": USER_INPUT_NAME,
-            "promote_hint": (f"你正在改的是播放器自带的 {Path(main['path']).name}，"
-                             f"升级 mpv-lazy 时会把它覆盖回去。"
-                             f"建议另存为 {USER_INPUT_NAME}（你的改动就保住了）"
+            "promote_hint": (T("你正在改的是播放器自带的 {bundled}，"
+                               "升级 mpv-lazy 时会把它覆盖回去。"
+                               "建议另存为 {name}（你的改动就保住了）",
+                               "You are editing the player's bundled {bundled}; "
+                               "upgrading mpv-lazy will overwrite it. "
+                               "Save as {name} instead to keep your changes.",
+                               "Du bearbeitetest die mitgelieferte Datei {bundled}; "
+                               "ein mpv-lazy-Upgrade überschreibt sie. "
+                               "Speichere als {name}, um deine Änderungen zu behalten."
+                               ).format(bundled=Path(main["path"]).name, name=USER_INPUT_NAME)
                              if main and needs_promote(main["path"]) else "")}
 
 
+_MODIFIER_KEYS = frozenset({"shift", "ctrl", "alt", "meta"})
+
+
+def _norm_conflict_key(key):
+    """按 mpv 语义归一化键名：修饰键大小写/顺序无关，具名键大小写无关。"""
+    parts = [p.strip() for p in str(key).split("+")]
+    mods = sorted({p.lower() for p in parts[:-1] if p.lower() in _MODIFIER_KEYS})
+    base = parts[-1] if parts else ""
+    if len(base) > 1:
+        base = base.lower()          # RIGHT / right、ENTER / Enter 是同一个键
+    return "+".join(mods + [base])
+
+
 def conflicts(rows):
-    """同一份文件里同一个键绑了多次：mpv 以后面的为准，前面的白写。"""
+    """同一份文件里同一个键绑了多次：mpv 以后面的为准，前面的白写。
+
+    修饰键大小写不敏感（``Ctrl+a`` 与 ``ctrl+a`` 是同一个绑定，issue #68 / R3-I12）。
+    """
     seen, out = {}, []
     for r in rows:
         if r.get("kind") != "bind" or not r.get("enabled") or not r.get("key"):
             continue
-        key = r["key"]
-        if key in seen:
-            out.append(f"{key} 绑了不止一次（第 {seen[key]} 行和第 {r['line']} 行），"
-                       f"mpv 只用后面那条。")
+        norm = _norm_conflict_key(r["key"])
+        if norm in seen:
+            out.append(T("{key} 绑了不止一次（第 {first} 行和第 {last} 行），mpv 只用后面那条。",
+                         "{key} is bound more than once (lines {first} and {last}); "
+                         "mpv only uses the later one.",
+                         "{key} ist mehrfach belegt (Zeilen {first} und {last}); "
+                         "mpv verwendet nur die spätere Zeile."
+                         ).format(key=r["key"], first=seen[norm], last=r["line"]))
         else:
-            seen[key] = r["line"]
+            seen[norm] = r["line"]
     return out
 
 
@@ -339,29 +417,46 @@ def promote_to_user_file(target, rows, name=USER_INPUT_NAME):
     """
     target = Path(target)
     if not target.is_dir():
-        return {"ok": False, "detail": f"目标目录不存在：{target}"}
+        return {"ok": False, "detail": T("目标目录不存在：{target}",
+                                         "Target folder does not exist: {target}",
+                                         "Zielverzeichnis existiert nicht: {target}"
+                                         ).format(target=target)}
     dest = target / name
     if dest.exists():
         return {"ok": False,
-                "detail": f"{name} 已经存在了，没有覆盖它 —— "
-                          f"想重新生成请先把它删掉或改名"}
+                "detail": T("{name} 已经存在了，没有覆盖它 —— 想重新生成请先把它删掉或改名",
+                            "{name} already exists and was not overwritten — "
+                            "delete or rename it before regenerating",
+                            "{name} existiert bereits und wurde nicht überschrieben — "
+                            "bitte vorher löschen oder umbenennen").format(name=name)}
 
     body = "\n".join(PROMOTE_HEADER) + render_rows(rows)
     try:
         textio.write_atomic(dest, body.encode("utf-8"))
     except OSError as e:
-        return {"ok": False, "detail": f"写不了 {name}：{e}"}
+        return {"ok": False, "detail": T("写不了 {name}：{e}",
+                                         "Cannot write {name}: {e}",
+                                         "{name} kann nicht geschrieben werden: {e}"
+                                         ).format(name=name, e=e)}
 
     conf = target / "mpv.conf"
     if not conf.is_file():
         return {"ok": True, "path": str(dest), "mpv_conf": "",
-                "detail": f"已生成 {name}。但目录里没有 mpv.conf，"
-                          f"请手动加一行：input-conf = \"~~/{name}\""}
+                "detail": T("已生成 {name}。但目录里没有 mpv.conf，"
+                            "请手动加一行：input-conf = \"~~/{name}\"",
+                            "Created {name}, but there is no mpv.conf in the folder; "
+                            "add this line manually: input-conf = \"~~/{name}\"",
+                            "{name} erstellt, aber keine mpv.conf im Ordner; "
+                            "bitte manuell ergänzen: input-conf = \"~~/{name}\""
+                            ).format(name=name)}
 
     tf = textio.read(conf)
     text = tf.text if tf else ""
     if tf is None:
-        return {"ok": False, "detail": f"读不了 mpv.conf：{conf}"}
+        return {"ok": False, "detail": T("读不了 mpv.conf：{conf}",
+                                         "Cannot read mpv.conf: {conf}",
+                                         "mpv.conf kann nicht gelesen werden: {conf}"
+                                         ).format(conf=conf)}
 
     lines = text.splitlines()
     newline = tf.newline
@@ -384,11 +479,19 @@ def promote_to_user_file(target, rows, name=USER_INPUT_NAME):
         backup = textio.write(conf, "\n".join(lines) + "\n",
                               tf.encoding, tf.bom, newline)
     except OSError as e:
-        return {"ok": False, "detail": f"改不了 mpv.conf：{e}"}
-    detail = f"已生成 {name}，并把 mpv.conf 的 input-conf 指过去"
+        return {"ok": False, "detail": T("改不了 mpv.conf：{e}",
+                                         "Cannot modify mpv.conf: {e}",
+                                         "mpv.conf kann nicht geändert werden: {e}"
+                                         ).format(e=e)}
+    detail = T("已生成 {name}，并把 mpv.conf 的 input-conf 指过去",
+               "Created {name} and pointed mpv.conf's input-conf to it",
+               "{name} erstellt und input-conf in mpv.conf darauf umgestellt"
+               ).format(name=name)
     if backup:
-        detail += f"（mpv.conf 已备份 {backup.name}）"
-    detail += "。需要重启 mpv 生效。"
+        detail += T("（mpv.conf 已备份 {name}）", " (mpv.conf backed up as {name})",
+                    " (mpv.conf gesichert als {name})").format(name=backup.name)
+    detail += T("。需要重启 mpv 生效。", " Restart mpv to apply.",
+                " mpv neu starten, damit es wirkt.")
     return {"ok": True, "path": str(dest), "mpv_conf": str(conf),
             "mpv_backup": str(backup) if backup else "",
             "detail": detail}
@@ -399,7 +502,8 @@ def save_keymap(path, rows, create_if_missing=True):
     p = Path(path)
     tf = textio.read(p)
     if tf is None and not create_if_missing:
-        return {"ok": False, "detail": f"文件不存在：{p}"}
+        return {"ok": False, "detail": T("文件不存在：{p}", "File does not exist: {p}",
+                                         "Datei existiert nicht: {p}").format(p=p)}
     text = render_rows(rows)
     if tf is None:
         backup = None
@@ -407,17 +511,27 @@ def save_keymap(path, rows, create_if_missing=True):
             p.parent.mkdir(parents=True, exist_ok=True)
             textio.write_atomic(p, text.encode("utf-8"))
         except OSError as e:
-            return {"ok": False, "detail": f"写入失败：{e}"}
-        return {"ok": True, "detail": f"已新建 {p.name}", "path": str(p)}
+            return {"ok": False, "detail": T("写入失败：{e}", "Write failed: {e}",
+                                             "Schreiben fehlgeschlagen: {e}").format(e=e)}
+        return {"ok": True, "detail": T("已新建 {name}", "Created {name}",
+                                        "{name} erstellt").format(name=p.name),
+                "path": str(p)}
     try:
         backup = textio.write(p, text, tf.encoding, tf.bom, tf.newline)
     except OSError as e:
-        return {"ok": False, "detail": f"写入失败：{e}"}
-    detail = f"已保存 {p.name}（{len([r for r in rows if r.get('kind') == 'bind'])} 条绑定）"
+        return {"ok": False, "detail": T("写入失败：{e}", "Write failed: {e}",
+                                         "Schreiben fehlgeschlagen: {e}").format(e=e)}
+    detail = T("已保存 {name}（{count} 条绑定）",
+               "Saved {name} ({count} bindings)",
+               "{name} gespeichert ({count} Bindungen)").format(
+                   name=p.name, count=len([r for r in rows if r.get("kind") == "bind"]))
     if backup:
-        detail += f"，原文件备份为 {backup.name}"
+        detail += T("，原文件备份为 {name}", "; original backed up as {name}",
+                    "; Originaldatei gesichert als {name}").format(name=backup.name)
     if tf.encoding != "utf-8":
-        detail += f"；按原编码 {tf.encoding_label} 写回"
+        detail += T("；按原编码 {label} 写回", "; written back in original encoding {label}",
+                    "; in Originalkodierung {label} zurückgeschrieben"
+                    ).format(label=tf.encoding_label)
     return {"ok": True, "detail": detail, "path": str(p),
             "backup": str(backup) if backup else ""}
 
@@ -432,11 +546,14 @@ def effective_keymap(rows, defaults):
     for b in defaults:
         key = b.get("key", "")
         mine = user.get(key) or []
+        label = b.get("label", "")
+        # 用语言无关的 builtin 字段排序/分组，避免英文/德文下中文 section 恒真失效（#58）
         out.append({
             "key": key,
             "default_cmd": b.get("cmd", ""),
             "default_comment": b.get("comment", ""),
-            "section": b.get("label", ""),
+            "section": T(label, LABEL_EN.get(label, label), LABEL_DE.get(label)),
+            "builtin": True,
             "user_cmd": mine[-1]["cmd"] if mine else "",
             "user_line": mine[-1]["line"] if mine else 0,
             "overridden": bool(mine and mine[-1].get("enabled")),
@@ -446,12 +563,14 @@ def effective_keymap(rows, defaults):
     for key, mine in user.items():
         if key not in known:
             out.append({
-                "key": key, "default_cmd": "", "default_comment": "", "section": "自定义",
+                "key": key, "default_cmd": "", "default_comment": "",
+                "section": T("自定义", "Custom", "Benutzerdefiniert"),
+                "builtin": False,
                 "user_cmd": mine[-1]["cmd"], "user_line": mine[-1]["line"],
                 "overridden": bool(mine[-1].get("enabled")),
                 "disabled": bool(mine and not mine[-1].get("enabled")),
             })
-    out.sort(key=lambda x: (x["section"] != "mpv 内置", x["key"]))
+    out.sort(key=lambda x: (not x.get("builtin", False), x["key"]))
     return out
 
 

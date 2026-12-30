@@ -2,15 +2,34 @@
 from .schema import PARAMS, SHADERS, get_param_meta
 
 
+# issue #56：显式关掉的选项不算「已启用」，不该按启用计分（interpolation=no /
+# deband=no 之类）。mpv 的布尔关值就是 no/false/0/off；空值同样不生效。
+_DISABLED_VALUES = {"", "no", "false", "0", "off"}
+
+
+def _enabled(value):
+    return str(value).strip().lower() not in _DISABLED_VALUES
+
+
 def score_active(active):
-    """根据启用的配置项计算六维启发式得分。"""
+    """根据启用的配置项计算六维启发式得分。
+
+    `active` 推荐传 `{key: value}`（值被关掉的键直接跳过）；兼容旧的键名列表
+    （列表元素一律视为启用，供尚未迁移的调用方使用）。
+    """
+    if isinstance(active, dict):
+        pairs = list(active.items())
+    else:
+        pairs = [(k, "yes") for k in (active or [])]
     quality = 55
     sharp = 50
     smooth = 45
     color = 50
     stability = 90
     load = 20
-    for k in active:
+    for k, val in pairs:
+        if not _enabled(val):
+            continue
         if k.startswith("shader:"):
             meta = SHADERS.get(k[7:])
             if meta:

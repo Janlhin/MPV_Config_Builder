@@ -99,8 +99,29 @@ _EXACT = {
         "(safety restriction).",
     "这个文件名不像备份，拒绝操作": "This file name does not look like a backup",
     "没有内容可分析": "Nothing to analyze",
+    "没有内容可分析（空文件或只有空白）":
+        "Nothing to analyze (empty file or only whitespace)",
     "没有这个任务（服务可能重启过）":
         "No such job (the service may have restarted)",
+    # #58：安装详情 / 目标守卫的报错串（走 TD 出口统一翻译）
+    "目标目录不能是盘符根": "The target folder cannot be a drive root",
+    "目标目录不能是 Windows 系统目录":
+        "The target folder cannot be a Windows system directory",
+    "目标目录不能是仓库目录或它的上级":
+        "The target folder cannot be the repository folder or one of its parents",
+    "目标目录不能是用户主目录本身":
+        "The target folder cannot be the user's home folder itself",
+    "只读请求不能修改可信目录":
+        "Read-only requests cannot modify trusted folders",
+    "目标目录未登记为可信目录，请先在界面里选择该目录":
+        "The target folder is not registered as trusted; select it in the UI first",
+    "include 链指向目标配置目录之外，拒绝读取（安全限制）。":
+        "The include chain points outside the target config folder; "
+        "refusing to read (safety restriction).",
+    "脚本名必须是字符串": "Script names must be strings",
+    "只能融合 .vpy 脚本": "Only .vpy scripts can be fused",
+    "请求体必须是 JSON 对象": "Request body must be a JSON object",
+    "没有打开的文件夹对话框。": "No folder dialog is open.",
 }
 
 _RULES = [
@@ -143,6 +164,11 @@ _RULES = [
     (r"；按原编码 (.+) 写回", r"; written back in original encoding \1"),
     (r"；原文编码 (.+) 表示不了新内容，已按 UTF-8 写回",
      r"; original encoding \1 cannot represent the new content, wrote as UTF-8"),
+    (r"^准备失败：", "Preparation failed: "),
+    (r"^系统文件夹对话框用不了：", "Folder dialog unavailable: "),
+    (r"^找不到要恢复的原文件：", "Original file to restore not found: "),
+    (r"^有 (\d+) 条绑定没写命令，先补上再保存",
+     r"\1 binding(s) have no command; fill them in before saving"),
 ]
 
 # 德语报错串：与英文表同键，未登记的串在 de 下沿用英文表（de → en → zh）。
@@ -193,8 +219,30 @@ _EXACT_DE = {
     "这个文件名不像备份，拒绝操作":
         "Dieser Dateiname sieht nicht wie eine Sicherung aus; Vorgang abgelehnt",
     "没有内容可分析": "Kein Inhalt zum Analysieren",
+    "没有内容可分析（空文件或只有空白）":
+        "Kein Inhalt zum Analysieren (leere Datei oder nur Leerzeichen)",
     "没有这个任务（服务可能重启过）":
         "Kein solcher Auftrag (der Dienst wurde vielleicht neu gestartet)",
+    # #58：安装详情 / 目标守卫的报错串
+    "目标目录不能是盘符根": "Das Zielverzeichnis kann nicht die Wurzel eines Laufwerks sein",
+    "目标目录不能是 Windows 系统目录":
+        "Das Zielverzeichnis kann kein Windows-Systemverzeichnis sein",
+    "目标目录不能是仓库目录或它的上级":
+        "Das Zielverzeichnis kann nicht das Repository-Verzeichnis oder ein übergeordnetes sein",
+    "目标目录不能是用户主目录本身":
+        "Das Zielverzeichnis kann nicht das Benutzer-Hauptverzeichnis selbst sein",
+    "只读请求不能修改可信目录":
+        "Schreibgeschützte Anfragen können vertrauenswürdige Verzeichnisse nicht ändern",
+    "目标目录未登记为可信目录，请先在界面里选择该目录":
+        "Das Zielverzeichnis ist nicht als vertrauenswürdig registriert; "
+        "bitte zuerst in der Oberfläche auswählen",
+    "include 链指向目标配置目录之外，拒绝读取（安全限制）。":
+        "Die include-Kette zeigt außerhalb des Ziel-Konfigurationsordners; "
+        "Lesen verweigert (Sicherheitsbeschränkung).",
+    "脚本名必须是字符串": "Skriptnamen müssen Zeichenketten sein",
+    "只能融合 .vpy 脚本": "Nur .vpy-Skripte können fusioniert werden",
+    "请求体必须是 JSON 对象": "Der Anfragetext muss ein JSON-Objekt sein",
+    "没有打开的文件夹对话框。": "Es ist kein Ordnerdialog geöffnet.",
 }
 
 _RULES_DE = [
@@ -235,6 +283,11 @@ _RULES_DE = [
     (r"；按原编码 (.+) 写回", r"; in Originalkodierung \1 zurückgeschrieben"),
     (r"；原文编码 (.+) 表示不了新内容，已按 UTF-8 写回",
      r"; Originalkodierung \1 kann neue Inhalte nicht darstellen; als UTF-8 geschrieben"),
+    (r"^准备失败：", "Vorbereitung fehlgeschlagen: "),
+    (r"^系统文件夹对话框用不了：", "Ordnerdialog nicht verfügbar: "),
+    (r"^找不到要恢复的原文件：", "Wiederherzustellende Originaldatei nicht gefunden: "),
+    (r"^有 (\d+) 条绑定没写命令，先补上再保存",
+     r"\1 Bindungen haben keinen Befehl; bitte vor dem Speichern ergänzen"),
 ]
 
 

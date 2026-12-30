@@ -422,6 +422,7 @@ function updateDiffToggle(r) {
         ? I18N.t('st.diffShowFull')
         : I18N.t('st.diffToggleN', { n: st.changes || 0 });
 }
+let previewSeq = 0;
 async function doPreview() {
     const box = document.getElementById('preview');
     if (!box)
@@ -430,9 +431,12 @@ async function doPreview() {
         box.textContent = I18N.t('st.previewNoTarget');
         return;
     }
+    const seq = ++previewSeq;
     const r = await API.post('/api/config/preview', payload());
-    if (!r.ok) {
-        box.textContent = r.detail || I18N.t('st.previewFailed');
+    if (seq !== previewSeq)
+        return; // 旧响应晚到时不许覆盖新预览（issue #62）
+    if (!r || !r.ok) {
+        box.textContent = (r && r.detail) || I18N.t('st.previewFailed');
         return;
     }
     const empty = countValues() === 0 && !String(APP.custom || '').trim();
@@ -494,7 +498,10 @@ function countValues() {
     return Object.keys(APP.values).length + (APP.memc ? 1 : 0)
         + (APP.shaders.length ? APP.shaders.length : 0);
 }
+let applyBusy = false;
 async function applyConfig(btn) {
+    if (applyBusy)
+        return; // 并发写锁：连点按钮 / Ctrl+S 只提交一次
     if (!APP.target) {
         toast(I18N.t('st.applyNoTarget'), 'err');
         return;
@@ -509,13 +516,27 @@ async function applyConfig(btn) {
         toast(I18N.t('st.applyMergeNeedRead'), 'err');
         return;
     }
-    const r = await API.post('/api/config/apply', payload());
-    toast((r.ok ? '✅ ' : '❌ ') + r.detail, r.ok ? 'ok' : 'err');
-    if (r.ok) {
-        offerUndo(r.backups);
-        if (window.MPVCB && MPVCB.ack)
-            MPVCB.ack(btn);
-        doPreview();
+    applyBusy = true;
+    if (btn)
+        btn.disabled = true;
+    try {
+        const r = await API.post('/api/config/apply', payload());
+        if (!r) {
+            toast(I18N.t('api.unknownError'), 'err');
+            return;
+        }
+        toast((r.ok ? '✅ ' : '❌ ') + r.detail, r.ok ? 'ok' : 'err');
+        if (r.ok) {
+            offerUndo(r.backups);
+            if (window.MPVCB && MPVCB.ack)
+                MPVCB.ack(btn);
+            doPreview();
+        }
+    }
+    finally {
+        applyBusy = false;
+        if (btn)
+            btn.disabled = false;
     }
 }
 /** 侧栏切分区后的内容淡入（R-27）。只许在 .side-item 点击路径上调用，
@@ -1041,7 +1062,7 @@ var SUB_PREVIEW_KEYS = {
     'sub-border-size': 1, 'sub-shadow-offset': 1, 'sub-shadow-color': 1,
     'sub-back-color': 1, 'sub-pos': 1, 'sub-margin-x': 1,
 };
-var SUB_PREVIEW_TEXT_KEY = 'st.subpvText';
+const SUB_PREVIEW_TEXT_KEY = 'st.subpvText';
 /** 解析 mpv 的颜色值。返回 {css, warn}。
  *
  * mpv 的颜色写法：
@@ -1123,12 +1144,15 @@ function updateSubPreview() {
     // 注意：字号用 px 除以 2 是为了在小预览块里看得下（mpv 的 55 是给整屏用的）
     const px = Math.max(10, Math.min(48, Math.round((Number(size) || 55) / 2)));
     const bottom = isNaN(pos) ? 8 : Math.max(2, Math.min(60, Math.round((100 - pos) * 0.6 + 8)));
+    // sub-font 来自用户配置，不能拼进 style 属性文本（esc 只挡 HTML，不挡 CSS 声明注入）。
+    // 只留字体名允许的字符，再交给 CSSOM 的 style.fontFamily 赋值（issue #62）。
+    const safeFont = String(font).replace(/[^A-Za-z0-9 ,_\-]/g, '').replace(/\s+/g, ' ')
+        .trim().slice(0, 120) || 'sans-serif';
     host.innerHTML = `
     <div class="subpv-wrap">
       <div class="subpv-stage">
         <div class="subpv-meta">${I18N.t('st.subpvMeta')}</div>
         <div class="subpv-sub" style="
-          font-family:${esc(font)};
           font-size:${px}px;
           color:${color.css || '#fff'};
           ${back.css && back.css !== 'rgba(0,0,0,0)' ? `background:${back.css};` : ''}
@@ -1141,6 +1165,9 @@ function updateSubPreview() {
       <p class="note" style="margin-top:6px">${I18N.t('st.subpvNote')}</p>
       ${warns.length ? `<div class="note warn-text" style="margin-top:6px">⚠ ${warns.map(esc).join('<br>⚠ ')}</div>` : ''}
     </div>`;
+    const sub = host.querySelector('.subpv-sub');
+    if (sub)
+        sub.style.fontFamily = safeFont;
 }
 function onOptEvent(ev) {
     const row = ev.target.closest('.opt');
@@ -1497,6 +1524,10 @@ async function fuseSelected(write) {
     const out = document.getElementById('fuseOut');
     const warn = document.getElementById('fuseWarn');
     const useBox = document.getElementById('fuseUse');
+    if (!r) {
+        toast(I18N.t('st.fuseFailed'), 'err');
+        return null;
+    }
     if (warn) {
         warn.innerHTML = (r.warnings || []).map((w) => `<span class="warn-text">⚠ ${esc(w)}</span>`).join('<br>')
             || (r.check ? `✅ ${esc(r.check.detail || '')}` : '');
@@ -1527,7 +1558,8 @@ function initFusionPanel() {
         return;
     list.onclick = (e) => {
         const row = e.target.closest('[data-vpy]');
-        if (!row || !row.querySelector('input').disabled)
+        const cb = row ? row.querySelector('input') : null;
+        if (!cb || !cb.disabled)
             return;
         toast(I18N.t('st.fuseAudioOnly'), 'err');
     };
@@ -1566,6 +1598,14 @@ function setTarget(dir) {
         APP.onCatalog(); });
     changed();
 }
+/** 顶栏「更改」按钮：老页面统一在这里兜底绑定，避免再出现 advanced/expert 漏绑（issue #46）。
+    已自己绑过的页面（analyze/downloads/keys）与本处不冲突。 */
+function initPickDir() {
+    const btn = document.getElementById('pickDir');
+    if (btn && !btn.onclick)
+        btn.onclick = () => promptTarget();
+}
+document.addEventListener('DOMContentLoaded', initPickDir);
 function configOptions() {
     const list = APP.catalog.configs || [];
     if (!list.length)

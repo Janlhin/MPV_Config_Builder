@@ -29,15 +29,20 @@ _MEMC_ORDER = ("RIFE_NV", "RIFE_DML", "RIFE_STD", "MVT_MQ", "MVT_LQ")
 
 
 def _shader_values(slots, catalog):
-    """槽位 → (glsl-shaders 值或 None, 缺失说明列表)。"""
+    """槽位 → (glsl-shaders 值或 None, 缺失说明列表, 含 `;` 的单值路径列表)。
+
+    含 `;` 的合法 Windows 文件名不能进 `;` 分隔的 glsl-shaders 列表
+    （mpv 会拆坏路径，issue #68 / R3-I9），改由单值追加键 `glsl-shader` 写出。
+    """
     picked, missing = resolve_shader_slots(slots, [x["name"] for x in catalog])
-    paths = []
+    paths, semi = [], []
     for name in picked:
         for item in catalog:
             if item["name"] == name and item.get("path"):
-                paths.append(item["path"])
+                path = item["path"]
+                (semi if ";" in path else paths).append(path)
                 break
-    return ('"' + ";".join(paths) + '"') if paths else None, missing
+    return ('"' + ";".join(paths) + '"') if paths else None, missing, semi
 
 
 def _opt(oid, label, desc, cost, values=None, disable=None, heavy=False,
@@ -78,18 +83,26 @@ def _sharp(content, shaders):
                 "Starke Hochskalierung plus adaptive Schärfung."),
          T("高端显卡", "High-end GPU", "High-End-GPU"), True, {"deband": "yes"}),
     ):
-        value, missing = _shader_values(slots, shaders)
+        value, missing, semi = _shader_values(slots, shaders)
         values = dict(_SCALING, **extra)
         if value:
             values["glsl-shaders"] = value
+        if semi:
+            # 单值追加键：路径里的 `;` 不会被当成列表分隔符
+            values["glsl-shader"] = semi[0]
         note = ""
         if missing:
             # resolve_shader_slots 用「、」连同一槽位的候选；英文界面换成 " or "
             note = T("本机没找到：", "Not found on this PC: ",
                      "Auf diesem Rechner nicht gefunden: ") + "; ".join(
                 m.replace("、", T("、", " or ", " oder ")) for m in missing)
+        if len(semi) > 1:
+            extra_note = T("路径含分号无法写入列表，已跳过：",
+                           "Paths containing ';' cannot go into a list; skipped: ",
+                           "Pfade mit ';' können nicht in eine Liste; übersprungen: ") + "; ".join(semi[1:])
+            note = (note + " " + extra_note).strip()
         opts.append(_opt(oid, label, desc, cost, values, heavy=heavy,
-                         available=bool(value), note=note))
+                         available=bool(value or semi), note=note))
     return {"id": "sharp", "title": T("画面更清晰", "Sharper picture", "Schärferes Bild"),
             "tile": T("动画或真人，放大更干净", "Cleaner upscaling for anime or live action",
                       "Anime oder Realfilm, sauberer hochskaliert"),

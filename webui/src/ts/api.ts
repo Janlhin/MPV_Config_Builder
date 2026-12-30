@@ -28,14 +28,15 @@ function splitUrl(url?: any) {
   const i = s.indexOf('?');
   if (i < 0) return { path: s, query: {} };
   const query: Record<string, string> = {};
+  const dec = (v?: any) => { try { return decodeURIComponent(v); } catch (e) { return v; } };
   for (const piece of s.slice(i + 1).split('&')) {
     if (!piece) continue;
     const eq = piece.indexOf('=');
-    const k = decodeURIComponent(eq < 0 ? piece : piece.slice(0, eq));
+    const k = dec(eq < 0 ? piece : piece.slice(0, eq));
     // ⚠ 同名参数取**第一个**（与后端 parse_qs 的用法一致），不是最后一个
     if (k in query) continue;
     const v = eq < 0 ? '' : piece.slice(eq + 1);
-    query[k] = decodeURIComponent(v.replace(/\+/g, ' '));
+    query[k] = dec(v.replace(/\+/g, ' '));
   }
   return { path: s.slice(0, i), query };
 }
@@ -73,14 +74,31 @@ const API: ApiTransport = {
   /** 发一条请求。这是唯一的出口 —— 39 个方法全部经过它。 */
   async invoke(method?: any, url?: any, body?: any) {
     if (hasInvoke()) return invokeVia(method, url, body);
-    const r = method === 'POST'
-      ? await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body || {})
-        })
-      : await fetch(url);
-    return r.json();
+    // 传输层的失败一律归一化成 {ok:false, detail}，与 stdio 分支形状一致：
+    // 连接被拒、代理错误页、非 JSON 响应、请求挂起都不许抛出到页面。
+    // 超时放宽到 180s，因为 /api/download/check 这类长任务可能要 135s。
+    const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 180000) : null;
+    try {
+      const opts: any = ctrl ? { signal: ctrl.signal } : {};
+      const r = method === 'POST'
+        ? await fetch(url, Object.assign({
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body || {})
+          }, opts))
+        : await fetch(url, opts);
+      try {
+        return await r.json();
+      } catch (e) {
+        return { ok: false, detail: TXT('api.badResponse', '后端返回了无法识别的响应') };
+      }
+    } catch (e) {
+      const msg = e && (e as any).message ? (e as any).message : e;
+      return { ok: false, detail: TXT('api.connLost', '后端连接中断：') + msg };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   },
   async get(path?: any) {
     return API.invoke('GET', path);
@@ -567,15 +585,24 @@ API.invoke = async function (method?: any, url?: any, body?: any) {
 
    staticData 按候选路径依次试（仓库根部署 → 静态目录部署），命中即缓存。 */
 
-MPVCB.STATIC = false;
+/* 只有「静态托管」才是永久静态模式：GitHub Pages（https 非本机）与 file://。
+   本机 http(s) 下探测失败只是后端尚未启动 / 瞬时故障，不锁死 STATIC，
+   后端恢复后下一次请求或 ping 就能自动继续（issue #62）。 */
+const IS_STATIC_HOST = (function () {
+  const h = location.hostname;
+  return location.protocol === 'file:'
+    || (location.protocol === 'https:' && !!h && !/^(localhost|127\.)/.test(h));
+})();
+MPVCB.STATIC = IS_STATIC_HOST;
 const _staticCache: Record<string, any> = {};
 API.probeStatic = async function () {
+  if (IS_STATIC_HOST) { MPVCB.STATIC = true; return true; }
   try {
     const r = await _rawInvoke('GET', '/api/status');
-    if (r && r.ok !== false) return false;          // 后端在，不是静态模式
-  } catch (e) { /* 探测失败 = 没后端 */ }
-  MPVCB.STATIC = true;
-  return true;
+    if (r && r.ok !== false) { MPVCB.STATIC = false; return false; }
+  } catch (e) { /* 后端暂时不可用，不锁死静态模式 */ }
+  MPVCB.STATIC = false;
+  return false;
 };
 API.staticData = async function (name?: any) {
   if (_staticCache[name]) return _staticCache[name];
@@ -596,11 +623,7 @@ API.staticData = async function (name?: any) {
    api.js 在页面内联脚本之前执行，所以页面 boot() 发起的第一个调用就已带上
    正确的分类，不会闪一次错误横幅。 */
 (function () {
-  const h = location.hostname;
-  if (location.protocol === 'https:' && h && !/^(localhost|127\.)/.test(h)) {
-    MPVCB.STATIC = true;
-    return;
-  }
+  if (IS_STATIC_HOST) { MPVCB.STATIC = true; return; }
   API.probeStatic().then((isStatic?: any) => { MPVCB.STATIC = isStatic; });
 })();
 
@@ -639,8 +662,17 @@ function hideOffline() {
   document.removeEventListener('i18n:change', paintBanner);
 }
 
-/** 探一次后端。抛错 = 离线：状态栏变红 + 顶部横幅 */
+/** 探一次后端。离线 = 状态栏变红 + 顶部横幅；静态托管页不误报离线。 */
 MPVCB.ping = async function () {
+  if (MPVCB.STATIC && IS_STATIC_HOST) {
+    SB.alive = null;
+    hideOffline();
+    if (SB.bar) { SB.bar.classList.remove('is-on', 'is-off'); }
+    paintStatusbar();
+    return null;
+  }
+  // 若曾被标记为静态，重试时重新探测，给后端恢复让路
+  if (MPVCB.STATIC) await API.probeStatic();
   try {
     const r = await API.status();
     SB.alive = !!(r && r.title);
@@ -729,15 +761,7 @@ window.MPVCB.contextMenu = function (items?: any, x?: any, y?: any) {
   }, 0);
 };
 
-// @ts-ignore: 历史遗留的同名函数；后一个定义在浏览器里覆盖前一个
-function copyText(t?: any) {
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(t).catch(function () { copyFallback(t); });
-    return;
-  }
-  copyFallback(t);
-}
-
+/** 剪贴板回退：file:// / 非安全上下文 / WebView2 未授权时走 execCommand。 */
 function copyFallback(t?: any) {
   const ta = document.createElement('textarea');
   ta.value = t;
@@ -745,8 +769,10 @@ function copyFallback(t?: any) {
   ta.style.opacity = '0';
   document.body.appendChild(ta);
   ta.select();
-  try { document.execCommand('copy'); } catch (e) {}
+  let ok = false;
+  try { ok = document.execCommand('copy') !== false; } catch (e) { ok = false; }
   ta.remove();
+  return ok;
 }
 
 /** 右键 .opt 行的菜单项。动作全部委托给已有控件，不碰 state.js 的内部状态 */
@@ -958,20 +984,26 @@ function initHotkeys() {
    9 个页面都能用：入口按钮和弹层在这里定义一次，由 api.js 注入，
    不用去改 9 份 HTML。搜的是后端 /api/search，只读，不写任何文件。 */
 
-// @ts-ignore: 历史遗留的同名函数；后一个定义在浏览器里覆盖前一个
+/** 唯一的 copyText：优先异步剪贴板，缺失或拒绝时退回 execCommand。 */
 function copyText(text?: any) {
   const done = () => toast(TXT('toast.copied', '已复制：') + text, 'ok');
   const fail = () => toast(TXT('toast.copyFail', '复制失败，请手动选中：') + text, 'err');
-  try {
-    navigator.clipboard.writeText(text).then(done).catch(fail);
-  } catch (e) {
-    fail();
+  if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      navigator.clipboard.writeText(text).then(done).catch(() => {
+        if (copyFallback(text)) done(); else fail();
+      });
+      return;
+    } catch (e) { /* 落到 execCommand 回退 */ }
   }
+  if (copyFallback(text)) done(); else fail();
 }
 
+let gsearchSeq = 0;
 async function runGlobalSearch(q?: any) {
   const out = document.getElementById('gsearchOut');
   if (!out) return;
+  const seq = ++gsearchSeq;
   if (!q.trim()) {
     out.innerHTML = `<p class="note">${esc(TXT('gs.hint', '输入关键词后回车。'))}</p>`;
     return;
@@ -980,16 +1012,28 @@ async function runGlobalSearch(q?: any) {
   const target = (window.APP && APP.target) || '';
   const url = '/api/search?q=' + encodeURIComponent(q)
     + (target ? '&target=' + encodeURIComponent(target) : '');
-  const r = await API.get(url);
-  if (!r.ok) { out.innerHTML = `<p class="note danger">${esc(r.detail)}</p>`; return; }
+  let r: any;
+  try {
+    r = await API.get(url);
+  } catch (e) {
+    if (seq !== gsearchSeq) return;
+    const msg = (e && (e as any).message) || String(e || '');
+    out.innerHTML = `<p class="note danger">${esc(TXT('api.connLost', '后端连接中断：') + msg)}</p>`;
+    return;
+  }
+  if (seq !== gsearchSeq) return;
+  if (!r || !r.ok) {
+    out.innerHTML = `<p class="note danger">${esc((r && r.detail) || TXT('api.unknownError', '未知错误'))}</p>`;
+    return;
+  }
   if (!r.total) {
     out.innerHTML = `<p class="note">${esc(TXT('gs.empty',
       '没找到匹配项。键名、中文名都能搜；键位与脚本要先在页面里选过目标目录才会出现。'))}</p>`;
     return;
   }
-  out.innerHTML = r.groups.map((g?: any) => `<div class="gsearch-group">
+  out.innerHTML = (r.groups || []).map((g?: any) => `<div class="gsearch-group">
     <div class="gsearch-gname">${esc(g.name)}</div>
-    ${g.items.map((it?: any) => `<button class="gsearch-item" data-copy="${esc(it.copy)}">
+    ${(g.items || []).map((it?: any) => `<button class="gsearch-item" data-copy="${esc(it.copy)}">
       <code>${esc(it.key)}</code>
       <span>${esc(it.title)}</span>
       <small>${esc(it.page_label)} · ${esc(TXT('gs.clickCopy', '点击复制'))}</small>
@@ -1112,6 +1156,8 @@ function bootUI() {
   // 不要老页面的导航条 / 状态栏 / 全站搜索 —— 否则又回到「一屏全是入口」。
   if (document.body && document.body.dataset.shell === 'app') {
     initTheme();
+    // 新界面同样需要离线横幅与定时重探：后端挂掉/晚起时不能只留白屏（issue #45）
+    initBackendWatch();
     return;
   }
   initRetiredNotice();

@@ -10,18 +10,84 @@ import os
 import re
 import shutil
 import subprocess
-import urllib.request
+import tarfile
+import time
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from .i18n import T, get_lang
 
-from .net import build_url_candidates, http_fetch
+from .net import build_url_candidates, ensure_http_url, http_fetch, http_open
 from . import textio
 
 REPO = "hooke007/mpv_PlayKit"
 GITHUB_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 USER_AGENT = "MPVConfigBuilder/0.1"
+
+# #60：下载总量上限（默认 10 GiB，足够 mpv-lazy 完整分卷包；测试可调小）
+MAX_DOWNLOAD_BYTES = 10 * 1024 * 1024 * 1024
+
+_WIN_DRIVE = re.compile(r"^[A-Za-z]:")
+_WIN_RESERVED = frozenset(
+    ("con", "prn", "aux", "nul")
+    + tuple(f"com{i}" for i in range(1, 10))
+    + tuple(f"lpt{i}" for i in range(1, 10))
+)
+
+
+def default_mirror_mode():
+    """#58：默认镜像文案走 i18n 回退（de → en → zh），不再写死中文。"""
+    return T("自动（直连 → 镜像）", "Auto (direct → mirror)",
+             "Automatisch (Direkt → Mirror)")
+
+
+def safe_member_rel(raw):
+    """#36/#60：归档成员名 → 安全的相对 POSIX 路径；越界返回 None。
+
+    显式拒绝：绝对路径、盘符（`C:/evil`、`C:evil`）、UNC（`//server/share`、
+    `\\\\server\\share`）、`..`、NUL、含冒号的段（NTFS ADS）、Windows 保留设备名。
+    """
+    if not isinstance(raw, str) or not raw or "\x00" in raw:
+        return None
+    s = raw.replace("\\", "/")
+    if s.startswith("/") or _WIN_DRIVE.match(s):
+        return None
+    parts = [p for p in s.split("/") if p not in ("", ".")]
+    if not parts or any(p == ".." or ":" in p for p in parts):
+        return None
+    posix = PurePosixPath(*parts)
+    win = PureWindowsPath(*parts)
+    if win.drive or win.root or ".." in win.parts:
+        return None
+    if parts[-1].split(".")[0].lower() in _WIN_RESERVED:
+        return None
+    return posix.as_posix()
+
+
+def inside_root(root, path, allow_equal=False):
+    """`path` 解析符号链接后仍必须落在 `root` 内；否则 False。"""
+    try:
+        r = Path(root).resolve()
+        p = Path(path).resolve()
+        p.relative_to(r)
+    except (OSError, ValueError):
+        return False
+    return allow_equal or p != r
+
+
+def _dirs_have_no_symlink(root, target):
+    """从 root 到 target 的父目录链路不得含符号链接。"""
+    root = Path(root).resolve()
+    try:
+        rel = Path(target).relative_to(root)
+    except ValueError:
+        return False
+    cur = root
+    for part in rel.parts[:-1]:
+        cur = cur / part
+        if cur.is_symlink():
+            return False
+    return True
 
 
 def default_install_dir():
@@ -35,15 +101,27 @@ def fetch_latest_release(repo=REPO, timeout=25):
     url = f"https://api.github.com/repos/{repo}/releases/latest"
     raw = http_fetch(url, timeout).decode("utf-8", "replace")
     data = json.loads(raw)
+    if not isinstance(data, dict):          # #60：非对象 JSON 不能再抛 AttributeError
+        raise ValueError("release 信息不是 JSON 对象")
+    raw_assets = data.get("assets") or []
+    if not isinstance(raw_assets, list):
+        raw_assets = []
     assets = []
-    for a in data.get("assets", []):
+    for a in raw_assets:
+        if not isinstance(a, dict):
+            continue
+        try:
+            size = int(a.get("size") or 0)
+        except (TypeError, ValueError):
+            size = 0
         assets.append({
-            "name": a.get("name", ""),
-            "size": int(a.get("size") or 0),
-            "url": a.get("browser_download_url", ""),
-            "digest": (a.get("digest") or "").replace("sha256:", "").strip(),
+            "name": str(a.get("name") or ""),
+            "size": size,
+            "url": str(a.get("browser_download_url") or ""),
+            "digest": str((a.get("digest") or "")).replace("sha256:", "").strip(),
         })
-    return {"tag": data.get("tag_name", ""), "name": data.get("name", ""), "assets": assets}
+    return {"tag": str(data.get("tag_name") or ""),
+            "name": str(data.get("name") or ""), "assets": assets}
 
 
 def pick_asset(assets):
@@ -271,10 +349,64 @@ def recommend_asset(assets, want_vapoursynth=True):
                    f"Picked {pick['name']} ({pick['size'] / (1 << 20):.0f} MB)"), usable, notes
 
 
-def _content_range_start(value):
-    """解析 "bytes 1024-2047/2048" 的起点；格式不对返回 None。"""
+def _content_range_match(value):
+    """解析 "bytes 1024-2047/2048" → (起点, 总长)；格式不对返回 (None, None)。"""
     m = re.match(r"\s*bytes\s+(\d+)-(\d+)/(\d+|\*)", str(value or ""))
-    return int(m.group(1)) if m else None
+    if not m:
+        return None, None
+    return int(m.group(1)), (int(m.group(3)) if m.group(3).isdigit() else None)
+
+
+def _content_range_start(value):
+    return _content_range_match(value)[0]
+
+
+def _header(headers, name):
+    """大小写不敏感地取响应头（兼容 Message 与普通 dict）。"""
+    try:
+        v = headers.get(name)
+        if v is None:
+            for k in headers.keys():
+                if str(k).lower() == name.lower():
+                    v = headers.get(k)
+                    break
+        return str(v or "")
+    except (AttributeError, TypeError):
+        return ""
+
+
+def _meta_allows_resume(meta, etag, last_modified, content_range, local_size):
+    """续传前核对 ETag / Last-Modified / 总长 / 本地片段大小（#60）。
+
+    · 任一侧给出 ETag 或 Last-Modified 但两侧不相等（或一侧缺失）→ 资源变了，重下；
+    · 两侧都没有这两项（老服务器 / 本机测试）→ 按 Content-Range 续传；
+    · meta 记录的总长与服务器 Content-Range 总长不符 → 重下；
+    · `.meta` 里的 start/size 只能做一致性核查，永远不决定写入起点，
+      size 与真实本地字节数不符（伪造 .meta）时直接重下。
+    """
+    if not isinstance(meta, dict) or not meta.get("url"):
+        return False
+    for old, now in ((str(meta.get("etag") or ""), etag),
+                     (str(meta.get("last_modified") or ""), last_modified)):
+        if old or now:
+            if not old or not now or old != now:
+                return False
+    _start, srv_total = _content_range_match(content_range)
+    meta_total = meta.get("total")
+    if srv_total is not None and meta_total not in (None, "", 0, srv_total):
+        return False
+    meta_size = meta.get("size")
+    if meta_size not in (None, "") and str(meta_size) != str(local_size):
+        return False
+    return True
+
+
+def _drop_partial(dest, meta_path):
+    for p in (dest, meta_path):
+        try:
+            p.unlink()
+        except OSError:
+            pass
 
 
 def resume_plan(status, content_range, local_size):
@@ -320,49 +452,90 @@ def _write_part_meta(path, data):
 
 def download_file(url, dest, progress_cb=None, cancel_cb=None,
                   chunk=1 << 16, timeout=30, resume=True):
-    """流式下载，支持断点续传与取消。返回目标路径。
+    """流式下载，支持断点续传、取消与总量上限。返回目标路径。
 
-    续传前必须确认服务器真的按 Range 返回 `206` 且起点匹配 —— 镜像站忽略 Range
-    返回 200 全文时，旧实现会直接 "ab" 追加，包体前段重复、后段错位（坏包）。
-    旁挂的 `.meta` 记录 url / etag / 总长：没有可信元数据就不敢续。
+    #60：续传前核对 ETag / Last-Modified / 总长 / 本地片段大小；资源变了就丢弃
+    206 尾包并整包重下（不能再把新尾接到旧头上）。只允许 http/https（含重定向），
+    并限制最大下载字节数；`.meta` 只用于校验，不决定写入起点。
     """
+    ensure_http_url(url)
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     meta_path = _part_meta_path(dest)
+    max_bytes = int(MAX_DOWNLOAD_BYTES)
 
-    start = dest.stat().st_size if (resume and dest.exists()) else 0
-    meta = _read_part_meta(meta_path)
-    if start and meta.get("url") != url:
-        start = 0                      # 元数据缺失 / 换了下载源：不敢续
+    for attempt in range(2):            # 0=可能续传；1=资源变化时整包重下
+        start = dest.stat().st_size if (resume and dest.exists() and attempt == 0) else 0
+        meta = _read_part_meta(meta_path)
+        if start and meta.get("url") != url:
+            start = 0                   # 元数据缺失 / 换了下载源：不敢续
 
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    if start:
-        req.add_header("Range", f"bytes={start}-")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        length = int(resp.headers.get("Content-Length") or 0)
-        start, mode, _restarted = resume_plan(
-            resp.status, resp.headers.get("Content-Range"), start)
-        total = length + start if resp.status == 206 else length
-        if progress_cb:
-            progress_cb(start, total)
-        _write_part_meta(meta_path, {
-            "url": url,
-            "etag": resp.headers.get("ETag", ""),
-            "total": total,
-            "start": start,
-        })
-        done = start
-        with open(dest, mode) as f:
-            while True:
-                if cancel_cb and cancel_cb():
-                    raise RuntimeError("已取消")
-                block = resp.read(chunk)
-                if not block:
-                    break
-                f.write(block)
-                done += len(block)
+        headers = {"User-Agent": USER_AGENT}
+        if start:
+            headers["Range"] = f"bytes={start}-"
+        try:
+            with http_open(url, "GET", timeout, headers) as resp:
+                crange = _header(resp.headers, "Content-Range")
+                etag = _header(resp.headers, "ETag")
+                last_modified = _header(resp.headers, "Last-Modified")
+                if start and not _meta_allows_resume(
+                        meta, etag, last_modified, crange, start):
+                    try:
+                        meta_path.unlink()
+                    except OSError:
+                        pass
+                    continue            # 关掉 206 响应，重发不带 Range 的全量请求
+
+                start, mode, _restarted = resume_plan(resp.status, crange, start)
+                length = int(_header(resp.headers, "Content-Length") or 0)
+                total = length + start if resp.status == 206 else length
+                if total > max_bytes:
+                    _drop_partial(dest, meta_path)
+                    raise RuntimeError(f"下载体积超过上限（{max_bytes} 字节），拒绝继续")
                 if progress_cb:
-                    progress_cb(done, total)
+                    progress_cb(start, total)
+
+                meta_data = {
+                    "url": url, "etag": etag, "last_modified": last_modified,
+                    "total": total, "start": start, "size": start,
+                }
+                _write_part_meta(meta_path, meta_data)
+                done = start
+                last_meta = time.monotonic()
+                dropped = False
+                try:
+                    with open(dest, mode) as f:
+                        while True:
+                            if cancel_cb and cancel_cb():
+                                raise RuntimeError("已取消")
+                            block = resp.read(chunk)
+                            if not block:
+                                break
+                            done += len(block)
+                            if done > max_bytes:
+                                dropped = True
+                                _drop_partial(dest, meta_path)
+                                raise RuntimeError(
+                                    f"下载体积超过上限（{max_bytes} 字节），拒绝继续")
+                            f.write(block)
+                            now = time.monotonic()
+                            if now - last_meta >= 1.0:
+                                meta_data["size"] = done
+                                _write_part_meta(meta_path, meta_data)
+                                last_meta = now
+                            if progress_cb:
+                                progress_cb(done, total)
+                    if progress_cb and total:
+                        progress_cb(done, total)
+                except Exception:
+                    if not dropped and dest.exists():
+                        # 中断时记下真实落盘长度，下次仍可安全续传
+                        meta_data["size"] = dest.stat().st_size
+                        _write_part_meta(meta_path, meta_data)
+                    raise
+            break
+        except Exception:
+            raise
     try:
         meta_path.unlink()
     except OSError:
@@ -396,7 +569,7 @@ def verify_size(path, expected_size):
         return False, 0
 
 
-def download_with_mirrors(url, dest, mirror_mode="自动（直连 → 镜像）",
+def download_with_mirrors(url, dest, mirror_mode=None,
                           progress_cb=None, cancel_cb=None, timeout=30):
     """按镜像线路依次尝试下载，返回 (路径, 用到的线路说明)。
 
@@ -405,7 +578,7 @@ def download_with_mirrors(url, dest, mirror_mode="自动（直连 → 镜像）"
     全挂了才报错（并把最后一次的错误带出来）。
     """
     last_err = None
-    for prefix in build_url_candidates(url, mirror_mode):
+    for prefix in build_url_candidates(url, mirror_mode or default_mirror_mode()):
         target = (prefix + url) if prefix else url
         label = "直连" if not prefix else prefix.rstrip("/").replace("https://", "")
         try:
@@ -419,52 +592,123 @@ def download_with_mirrors(url, dest, mirror_mode="自动（直连 → 镜像）"
     raise RuntimeError(f"所有线路都失败了（最后一条：{last_err}）")
 
 
-def safe_extract_members(names, target):
-    """过滤出「解压后仍落在 target 里」的成员，防止 zip slip。
+def _zip_is_symlink(info):
+    mode = (getattr(info, "external_attr", 0) >> 16) & 0o170000
+    return mode == 0o120000
 
-    zip 里可以写 `../../evil.txt` 这样的成员名，标准库 extract 会照写不误。
+
+def _looks_like_7z(path):
+    low = str(path).lower()
+    return low.endswith(".7z") or bool(re.search(r"\.7z\.\d{3}$", low))
+
+
+def _tar_members_ok(archive):
+    """用标准库 tarfile 列出并校验全部成员（含链接目标），不信任外部 tar。"""
+    try:
+        with tarfile.open(archive, "r:*") as tf:
+            members = tf.getmembers()
+    except (OSError, tarfile.TarError) as e:
+        raise RuntimeError(f"无法读取 tar 成员清单，拒绝解压：{e}") from e
+    bad = []
+    for m in members:
+        if m.issym() or m.islnk() or m.isdev():
+            bad.append(m.name)
+            continue
+        if safe_member_rel(m.name) is None:
+            bad.append(m.name)
+    if not members:
+        raise RuntimeError("tar 里没有成员，拒绝解压")
+    if bad:
+        raise RuntimeError(
+            f"压缩包里有 {len(bad)} 个越界或链接路径（例如 {bad[0]}），拒绝解压")
+    return [m.name for m in members]
+
+
+def _7z_members_ok(seven, archive):
+    """7z 没有标准库解析器：先用 `7z l -slt` 列成员并逐个校验，再允许解压。"""
+    res = subprocess.run([seven, "l", "-slt", str(archive)],
+                         capture_output=True, text=True)
+    if res.returncode != 0:
+        raise RuntimeError("7z 无法列出成员，拒绝解压：" +
+                           (res.stderr or res.stdout or "").strip()[:200])
+    names = []
+    for line in res.stdout.splitlines():
+        if line.startswith("Path = "):
+            n = line[len("Path = "):].strip().rstrip("\\/")
+            if n:
+                names.append(n)
+    if not names:
+        raise RuntimeError("7z 成员清单为空，拒绝解压")
+    bad = [n for n in names if safe_member_rel(n) is None]
+    if bad:
+        raise RuntimeError(
+            f"压缩包里有 {len(bad)} 个越界路径（例如 {bad[0]}），拒绝解压")
+    return names
+
+
+def safe_extract_members(names, target):
+    """过滤出「解压后仍落在 target 里」的成员，防止 zip/tar slip（#36/#60）。
+
+    盘符、UNC、绝对路径、`..`、NUL、NTFS ADS 及符号链接父目录一律拒。
     """
     target = Path(target).resolve()
     ok, bad = [], []
     for name in names:
-        dest = (target / name).resolve()
-        try:
-            dest.relative_to(target)
-            ok.append(name)
-        except ValueError:
+        rel = safe_member_rel(name)
+        if rel is None:
             bad.append(name)
+            continue
+        dest = (target / rel).resolve()
+        if not inside_root(target, dest) or not _dirs_have_no_symlink(target, dest):
+            bad.append(name)
+            continue
+        ok.append(name)
     return ok, bad
 
 
 def extract_archive(archive, target, progress_cb=None):
-    """解压到 target，返回使用的方法名。"""
+    """解压到 target，返回使用的方法名；所有格式先做成员越界校验。"""
     archive = Path(archive)
     target = Path(target)
     target.mkdir(parents=True, exist_ok=True)
 
     if archive.suffix.lower() == ".zip":
         with zipfile.ZipFile(archive) as zf:
-            names = zf.namelist()
-            safe, bad = safe_extract_members(names, target)
+            infos = zf.infolist()
+            symlinks = [i.filename for i in infos if _zip_is_symlink(i)]
+            safe, bad = safe_extract_members([i.filename for i in infos], target)
+            bad.extend(symlinks)
             if bad:
                 raise RuntimeError(
-                    f"压缩包里有 {len(bad)} 个越界路径（例如 {bad[0]}），拒绝解压")
-            for i, name in enumerate(safe, 1):
-                zf.extract(name, target)
+                    f"压缩包里有 {len(bad)} 个越界路径或符号链接"
+                    f"（例如 {bad[0]}），拒绝解压")
+            allowed = set(safe)
+            for i, info in enumerate(
+                    (x for x in infos if x.filename in allowed), 1):
+                rel = safe_member_rel(info.filename)
+                out = (target / rel).resolve()
+                if not inside_root(target, out) or not _dirs_have_no_symlink(target, out):
+                    raise RuntimeError(f"成员越界：{info.filename}")
+                zf.extract(info.filename, target)
                 if progress_cb and (i % 50 == 0 or i == len(safe)):
                     progress_cb(i, len(safe))
         return "zipfile"
 
-    seven = shutil.which("7z") or shutil.which("7za") or shutil.which("7zr")
-    if seven:
-        res = subprocess.run([seven, "x", "-y", f"-o{target}", str(archive)],
-                             capture_output=True, text=True)
-        if res.returncode == 0:
-            return "7z"
-        raise RuntimeError("7z 解压失败：" + (res.stderr or res.stdout or "").strip()[:200])
+    if _looks_like_7z(archive):
+        seven = shutil.which("7z") or shutil.which("7za") or shutil.which("7zr")
+        if seven:
+            _7z_members_ok(seven, archive)
+            res = subprocess.run([seven, "x", "-y", f"-o{target}", str(archive)],
+                                 capture_output=True, text=True)
+            if res.returncode == 0:
+                return "7z"
+            raise RuntimeError("7z 解压失败：" +
+                               (res.stderr or res.stdout or "").strip()[:200])
+        raise RuntimeError("系统没有 7z，无法校验或解压该格式；请手动解压后把目录填到上面")
 
     tar = shutil.which("tar")
     if tar:
+        _tar_members_ok(archive)
         res = subprocess.run([tar, "-xf", str(archive), "-C", str(target)],
                              capture_output=True, text=True)
         if res.returncode == 0:
@@ -494,7 +738,7 @@ def find_portable_config(root):
     return None
 
 
-def install_plan(target_dir, mirror_mode="自动（直连 → 镜像）"):
+def install_plan(target_dir, mirror_mode=None):
     """给界面用的一步式说明（不下载）：返回 (release 信息, 选中的资产)。"""
     rel = fetch_latest_release()
     asset = pick_asset(rel["assets"])
@@ -557,13 +801,14 @@ def can_install(target_dir, asset, need_extra=0):
     return True, "", info
 
 
-def plan_install(target_dir, mirror_mode="自动（直连 → 镜像）", want_vapoursynth=True):
+def plan_install(target_dir, mirror_mode=None, want_vapoursynth=True):
     """**不下载、不写盘**地把"要装什么、装到哪、装不装得下"算清楚。
 
     单独抽出来是为了能离线测试 —— 真正联网的部分只有 `fetch_latest_release`。
     也把**所有可用包**列出来：完整包 2.7 GB、精简包 47 MB，这个差别得让用户看见。
     """
     target = Path(target_dir)
+    mirror_mode = mirror_mode or default_mirror_mode()
     rel = fetch_latest_release()
     pick, why, usable, notes = recommend_asset(rel["assets"], want_vapoursynth)
     if pick is None:
@@ -595,7 +840,7 @@ def plan_install(target_dir, mirror_mode="自动（直连 → 镜像）", want_v
     }
 
 
-def run_install(target_dir, mirror_mode="自动（直连 → 镜像）",
+def run_install(target_dir, mirror_mode=None,
                 stage_dir=None, progress=None, cancel_cb=None, timeout=60):
     """一键装 mpv-lazy 的完整流程：下载 → 校验 → 解压 → 定位。
 
@@ -696,11 +941,12 @@ def run_install(target_dir, mirror_mode="自动（直连 → 镜像）",
                               f"卷都在 {stage} 里，补齐了再重跑",
                     "stage": "verify", "staged": str(stage)}
 
-    # --- 校验（每一卷都校验）---
-    verified = False
-    checked = 0
+    # --- 校验（#60：必须**全部**分卷都有摘要且通过，才算 verified）---
+    digests = list(digests) + [""] * max(0, len(names) - len(digests))
+    missing_digest = []
     for nm, dig in zip(names, digests):
         if not dig:
+            missing_digest.append(nm)
             continue
         say("verify", 82, f"校验 sha256…（{nm}）" if len(names) > 1 else "校验 sha256…")
         good, actual = verify_sha256(stage / nm, dig)
@@ -709,11 +955,11 @@ def run_install(target_dir, mirror_mode="自动（直连 → 镜像）",
                     "detail": f"{nm} 的 sha256 对不上，包可能坏了或被改过"
                               f"（期望 {dig[:12]}…，实际 {str(actual)[:12]}…）",
                     "stage": "verify", "staged": str(stage)}
-        checked += 1
-    if checked:
-        verified = True
-    else:
-        say("verify", 82, "这个 release 没给 sha256，跳过校验（不做假通过）")
+    verified = bool(names) and not missing_digest
+    if missing_digest:
+        say("verify", 82, f"{len(missing_digest)} 个分卷没有 sha256，未完整校验（不做假通过）")
+    elif not names:
+        say("verify", 82, "没有可校验的分卷")
 
     # --- 解压 ---
     say("extract", 86, "解压中…")
@@ -734,25 +980,36 @@ def run_install(target_dir, mirror_mode="自动（直连 → 镜像）",
                                       "可能包结构变了 —— 去 stage 目录看看",
                 "stage": "locate", "staged": str(stage)}
 
-    # --- 就位：只把 portable_config 复制到目标 ---
+    # --- 就位：#60 先复制到同目录临时树，成功后 os.replace 原子切换 ---
     say("move", 95, "放到目标目录…")
     dest = target / "portable_config"
     if dest.exists():
         return {"ok": False, "detail": f"{dest} 已经存在，不覆盖",
                 "stage": "move", "staged": str(pc)}
+    import uuid
+    tmp = dest.parent / (".portable_config." + uuid.uuid4().hex + ".tmp")
     try:
-        import shutil as _sh
         dest.parent.mkdir(parents=True, exist_ok=True)
-        _sh.copytree(pc, dest)
+        shutil.copytree(pc, tmp)
+        if dest.exists():
+            raise RuntimeError(f"{dest} 已经存在，不覆盖")
+        os.replace(tmp, dest)
     except Exception as e:                             # noqa: BLE001
-        return {"ok": False, "detail": f"复制到目标目录失败：{e}",
+        shutil.rmtree(tmp, ignore_errors=True)         # 失败不留半截目录，重跑不会被拒
+        return {"ok": False, "detail": f"复制到目标目录失败并已清理：{e}",
                 "stage": "move", "staged": str(pc)}
     say("move", 100, "完成")
+    if verified:
+        detail = "装好了（sha256 已校验）"
+    elif len(missing_digest) == len(names):
+        detail = "装好了（这个 release 没给 sha256，未校验）"
+    else:
+        detail = f"装好了（{len(missing_digest)} 个分卷没有 sha256，未完整校验）"
     return {"ok": True, "stage": "done", "verified": verified,
+            "unchecked_volumes": missing_digest,
             "digest": asset.get("digest", ""), "mirror": used, "method": method,
             "tag": rel_tag, "asset": asset["name"],
             "volumes": len(names),
             "portable_config": str(dest), "staged": str(stage),
             "reason": plan.get("reason", ""),
-            "detail": "装好了" + ("（sha256 已校验）" if verified
-                                 else "（这个 release 没给 sha256，未校验）")}
+            "detail": detail}

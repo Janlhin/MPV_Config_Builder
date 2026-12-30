@@ -9,7 +9,8 @@
 """
 from pathlib import Path
 
-from . import keys, options_db, uosc
+from . import keys, options_db, uosc, uosc_en
+from .i18n import T, get_lang
 
 LIMIT_PER_GROUP = 8
 
@@ -18,17 +19,27 @@ def _hit(text, needle):
     return needle in str(text or "").lower()
 
 
+def _uosc_text(key, meta):
+    """按当前语言取 uosc 项的标题与分组名（de → en → zh，#58）。"""
+    en = get_lang() in ("en", "de")
+    title = uosc_en.OPTIONS_EN.get(key, meta.get("zh", "")) if en else meta.get("zh", "")
+    group = (uosc_en.GROUPS_EN.get(meta["group"], (uosc.GROUP_LABEL.get(meta["group"], ""),))[0]
+             if en else uosc.GROUP_LABEL.get(meta["group"], ""))
+    return title, group
+
+
 def _options(needle):
     db = options_db.load_db()
     hits = options_db.search(db, needle, limit=LIMIT_PER_GROUP)
     items = []
     for e in hits:
+        title, desc = options_db.option_title_detail(e)
         items.append({
             "key": e.get("key", ""),
-            "title": e.get("zh_sig") or e.get("zh_desc") or e.get("key", ""),
-            "detail": (e.get("zh_desc") or "")[:120],
+            "title": title or e.get("key", ""),
+            "detail": (desc or "")[:120],
             "page": "expert",
-            "page_label": "完全体",
+            "page_label": T("完全体", "Expert", "Experte"),
             "copy": e.get("key", ""),
         })
     return items
@@ -37,13 +48,16 @@ def _options(needle):
 def _uosc(needle):
     items = []
     for key, meta in uosc.META.items():
-        if _hit(key, needle) or _hit(meta["zh"], needle):
+        title, group = _uosc_text(key, meta)
+        if _hit(key, needle) or _hit(title, needle) or _hit(meta.get("zh", ""), needle):
+            default = meta["default"] or T("（空）", "(empty)", "(leer)")
             items.append({
                 "key": key,
-                "title": meta["zh"],
-                "detail": f"默认 {meta['default'] or '（空）'} · {uosc.GROUP_LABEL[meta['group']]}",
+                "title": title,
+                "detail": f"{T('默认', 'Default', 'Standard')} {default} · {group}",
                 "page": "expert",
-                "page_label": "完全体 → uosc 设置",
+                "page_label": T("完全体 → uosc 设置", "Expert → uosc settings",
+                                "Experte → uosc-Einstellungen"),
                 "copy": key,
             })
         if len(items) >= LIMIT_PER_GROUP:
@@ -77,7 +91,7 @@ def _keybinds(target, needle):
                 "title": row.get("desc") or row.get("comment") or row.get("cmd", ""),
                 "detail": row.get("cmd", ""),
                 "page": "keys",
-                "page_label": "快捷键",
+                "page_label": T("快捷键", "Keybindings", "Tastenkürzel"),
                 "copy": row.get("key", ""),
             })
         if len(items) >= LIMIT_PER_GROUP:
@@ -90,7 +104,9 @@ def _scripts(target, needle):
         return []
     base = Path(target)
     items = []
-    for sub, label in (("scripts", "脚本"), ("script-opts", "脚本配置")):
+    sep = T("：", ": ", ": ")
+    for sub, label in (("scripts", T("脚本", "Scripts", "Skripte")),
+                       ("script-opts", T("脚本配置", "Script options", "Skriptoptionen"))):
         d = base / sub
         if not d.is_dir():
             continue
@@ -99,10 +115,10 @@ def _scripts(target, needle):
                 continue
             items.append({
                 "key": p.name,
-                "title": f"{label}：{p.name}",
+                "title": f"{label}{sep}{p.name}",
                 "detail": str(p),
                 "page": "downloads",
-                "page_label": "下载中心",
+                "page_label": T("下载中心", "Downloads", "Downloads"),
                 "copy": str(p),
             })
             if len(items) >= LIMIT_PER_GROUP:
@@ -114,14 +130,18 @@ def search(target, keyword):
     """按关键词搜四类内容，返回 {ok, q, total, groups}。"""
     q = str(keyword or "").strip()
     if not q:
-        return {"ok": False, "detail": "输入几个字再搜（键名、中文说明、键位都行）"}
+        return {"ok": False, "detail": T(
+            "输入几个字再搜（键名、中文说明、键位都行）",
+            "Enter a keyword (option name, description or keybind)",
+            "Suchbegriff eingeben (Option, Beschreibung oder Tastenkürzel)")}
     needle = q.lower()
     groups = []
     for gid, name, fn in (
-        ("options", "📖 配置项", lambda: _options(needle)),
+        ("options", T("📖 配置项", "📖 Options", "📖 Optionen"), lambda: _options(needle)),
         ("uosc", "🎛️ uosc", lambda: _uosc(needle)),
-        ("keys", "⌨️ 键位", lambda: _keybinds(target, needle)),
-        ("scripts", "📦 脚本", lambda: _scripts(target, needle)),
+        ("keys", T("⌨️ 键位", "⌨️ Keybindings", "⌨️ Tastenkürzel"),
+         lambda: _keybinds(target, needle)),
+        ("scripts", T("📦 脚本", "📦 Scripts", "📦 Skripte"), lambda: _scripts(target, needle)),
     ):
         items = fn()
         if items:

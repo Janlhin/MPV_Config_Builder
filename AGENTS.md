@@ -106,7 +106,7 @@ Windows 上的 mpv 配置工具（GPL-3.0）：不播放视频，只负责把 `m
 ## 7. 版本与依赖策略
 
 - **选新**：默认当前受支持的最新稳定版；预览版须先过准入（有回归与兼容证据）。
-- **锁定**：`.python-version`、`Cargo.lock`、`tauri/Cargo.toml`、README 技术栈表；CI 与本地同源。
+- **锁定**：`.python-version`、`tauri/src-tauri/Cargo.lock`、`tauri/src-tauri/Cargo.toml`、README 技术栈表；CI 与本地同源。
 - **升级前五个动作**：读变更说明 → 查已知回归 → 独立 `chore(deps):` 提交 → 跑 `verify` 全链
   → 跨主版本写入 `docs/adr/`。禁止裸 `latest`，禁止「先升到最新试试」。
 

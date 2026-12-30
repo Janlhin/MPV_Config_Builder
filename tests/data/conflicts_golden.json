@@ -1168,29 +1168,9 @@
    },
    "shaders": [],
    "memc": "",
-   "conflicts": [
-    {
-     "id": "cache_off_but_buffer",
-     "level": "info",
-     "title": "cache=no 却设了 demuxer-max-bytes",
-     "detail": "缓存关掉之后这个上限没有意义。",
-     "fix": "要么把 cache 打开，要么删掉 demuxer-max-bytes。",
-     "keys": [
-      "cache",
-      "demuxer-max-bytes"
-     ]
-    }
-   ],
-   "issues": [
-    [
-     "info",
-     "cache=no 却设了 demuxer-max-bytes → 要么把 cache 打开，要么删掉 demuxer-max-bytes。"
-    ]
-   ],
-   "keys": [
-    "cache",
-    "demuxer-max-bytes"
-   ]
+   "conflicts": [],
+   "issues": [],
+   "keys": []
   },
   {
    "name": "cache_on_with_demuxer_buffer_ok",

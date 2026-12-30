@@ -48,6 +48,7 @@ import time
 from pathlib import Path
 
 from . import textio
+from .schema import check_option_value
 
 KIND = "mpv-config-builder-preset"
 VERSION = 1
@@ -82,14 +83,16 @@ def registry_dir():
     """
     global _REGISTRY_OVERRIDE
     if _REGISTRY_OVERRIDE is not None:
-        d = Path(_REGISTRY_OVERRIDE)
+        d = Path(os.path.expanduser(str(_REGISTRY_OVERRIDE)))
     else:
         env = (os.environ.get("DSH_MPV_PRESET_DIR") or "").strip()
         if env:
-            d = Path(env)
+            d = Path(os.path.expanduser(env))
         else:
             from .paths import user_data_dir
             d = Path(user_data_dir()) / "presets"
+    if not d.is_absolute():
+        raise ValueError(f"预设目录必须是绝对路径：{d}")
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -98,7 +101,7 @@ def set_registry_dir(path):
     """把预设目录指到别处（测试/工具用）。传 `None` 或空串恢复默认。"""
     global _REGISTRY_OVERRIDE
     s = str(path).strip() if path is not None else ""
-    _REGISTRY_OVERRIDE = Path(s) if s else None
+    _REGISTRY_OVERRIDE = Path(os.path.expanduser(s)) if s else None
 
 
 def safe_name(name, fallback="preset"):
@@ -127,14 +130,19 @@ def build_preset(state, name="", note="", app_version=""):
     `state` 就是前端那一个 state（values / shaders / memc / disable）。
     只挑我们认识的键 —— 顺手把界面里的临时字段（pending 之类）挡在外面。
     """
+    def safe_list(xs):
+        return [str(s).strip() for s in (xs or [])
+                if str(s).strip() and check_option_value(str(s))[0]]
+
     values = {}
     for k, v in (state.get("values") or {}).items():
         k = str(k).strip()
         v = "" if v is None else str(v)
-        if KEY_RE.match(k) and v.strip():
-            values[k] = v
-    shaders = [str(s) for s in (state.get("shaders") or []) if str(s).strip()]
-    disable = [str(s) for s in (state.get("disable") or []) if str(s).strip()]
+        if KEY_RE.match(k) and v.strip() and check_option_value(v)[0]:
+            values[k] = v.strip()
+    memc = str(state.get("memc") or "").strip()
+    if not check_option_value(memc)[0]:
+        memc = ""
     return {
         "kind": KIND,
         "version": VERSION,
@@ -144,9 +152,9 @@ def build_preset(state, name="", note="", app_version=""):
         "app_version": str(app_version or ""),
         "state": {
             "values": values,
-            "shaders": shaders,
-            "memc": str(state.get("memc") or "").strip(),
-            "disable": disable,
+            "shaders": safe_list(state.get("shaders") or []),
+            "memc": memc,
+            "disable": safe_list(state.get("disable") or []),
         },
     }
 
@@ -183,15 +191,17 @@ def validate_preset(data):
     skipped = []
     for k, v in values.items():
         k = str(k).strip()
-        if not KEY_RE.match(k):
+        v = "" if v is None else str(v)
+        if not KEY_RE.match(k) or not v.strip() or not check_option_value(v)[0]:
             skipped.append(k)
             continue
-        clean_values[k] = "" if v is None else str(v)
+        clean_values[k] = v
 
     def strlist(x):
         if not isinstance(x, list):
             return []
-        return [str(i) for i in x if str(i).strip()][:MAX_KEYS]
+        return [str(i) for i in x
+                if str(i).strip() and check_option_value(str(i))[0]][:MAX_KEYS]
 
     out = build_preset(
         {"values": clean_values, "shaders": strlist(st.get("shaders")),
@@ -279,14 +289,24 @@ def save_preset(state, name, note="", app_version="", overwrite=False):
     p = registry_dir() / f"{stem}.json"
     if p.exists() and not overwrite:
         return False, f"「{stem}」已经存在了；勾选覆盖或者换个名字", None
+    if p.exists():
+        # 覆盖旧预设前先留备份，避免不可恢复（issue #54）
+        textio.backup(p)
     textio.write_atomic(
         p, json.dumps(preset, ensure_ascii=False, indent=1).encode("utf-8"))
     return True, f"已存为「{stem}」", preset
 
 
 def delete_preset(preset_id):
-    """删掉注册表里的一个预设。返回 (ok, 说明)。"""
-    stem = safe_name(preset_id)
+    """删掉注册表里的一个预设。返回 (ok, 说明)。
+
+    ⚠ id 必须是既有预设的真实文件名 stem；`..` / 空串等非法 id 绝不能回退成
+    `safe_name` 的 "preset" 去误删无关预设（issue #54）。
+    """
+    raw = str(preset_id or "")
+    if not raw or raw != safe_name(raw):
+        return False, f"非法预设 id：{preset_id!r}"
+    stem = raw
     p = registry_dir() / f"{stem}.json"
     if not p.is_file():
         return False, f"没有这个预设：{stem}"

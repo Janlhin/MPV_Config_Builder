@@ -76,6 +76,15 @@ def writable_root():
 _USER_DATA_OVERRIDE = None
 
 
+def _abs_expand(value):
+    """展开 `~`，并拒绝相对路径（否则会写到进程 CWD，issue #54）。"""
+    s = str(value).strip()
+    p = Path(os.path.expanduser(s))
+    if not p.is_absolute():
+        raise ValueError(f"用户数据目录必须是绝对路径：{s!r}")
+    return p
+
+
 def user_data_dir():
     """**用户级数据目录**：`%LOCALAPPDATA%\\MPVConfigBuilder`。
 
@@ -95,19 +104,19 @@ def user_data_dir():
     `dlcenter.py` 里各抄了一遍，现在统一到这儿。
     """
     if _USER_DATA_OVERRIDE is not None:
-        return Path(_USER_DATA_OVERRIDE)
+        return _abs_expand(_USER_DATA_OVERRIDE)
     env = (os.environ.get("DSH_MPV_DATA_DIR") or "").strip()
     if env:
-        return Path(env)
+        return _abs_expand(env)
     base = (os.environ.get("LOCALAPPDATA") or "").strip() or str(Path.home())
-    return Path(base) / "MPVConfigBuilder"
+    return _abs_expand(base) / "MPVConfigBuilder"
 
 
 def set_user_data_dir(path):
     """把用户数据目录指到别处（测试/工具用）。传 `None` 或空串复位。"""
     global _USER_DATA_OVERRIDE
     s = str(path).strip() if path is not None else ""
-    _USER_DATA_OVERRIDE = Path(s) if s else None
+    _USER_DATA_OVERRIDE = Path(os.path.expanduser(s)) if s else None
 
 
 def describe():

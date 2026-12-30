@@ -72,8 +72,9 @@ const DOC_FILES_EN = { guide: 'user/en/getting-started.md', shaders: 'user/en/sh
   thanks: 'user/en/acknowledgments.md', roadmap: 'user/en/roadmap.md' };
 
 function docFile(id) {
-  const en = window.I18N && I18N.lang() === 'en';
-  return (en ? DOC_FILES_EN : DOC_FILES)[id] || (en ? DOC_FILES_EN : DOC_FILES).guide;
+  // 与后端 api_guide 一致：de 也回退英文文档，绝不让中文正文混进德语界面（issue #63）
+  const nonZh = window.I18N && I18N.lang() !== 'zh-CN';
+  return (nonZh ? DOC_FILES_EN : DOC_FILES)[id] || (nonZh ? DOC_FILES_EN : DOC_FILES).guide;
 }
 
 async function load(doc) {

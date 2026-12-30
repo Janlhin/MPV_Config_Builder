@@ -21,7 +21,7 @@ try {
 } catch { }
 
 # 回到仓库根：本文件在 scripts\ 下，右键运行时当前目录可能停在别处（桌面、System32……）
-Set-Location -LiteralPath (Split-Path -LiteralPath $PSScriptRoot -Parent)
+Set-Location -LiteralPath (Join-Path -Path $PSScriptRoot -ChildPath '..')
 
 Write-Host '正在启动 MPV Config Builder ...'
 Write-Host ''

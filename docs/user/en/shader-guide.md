@@ -230,16 +230,15 @@ CTRL+0 change-list glsl-shaders clr ""
 
 ## 5. Where is this documentation used?
 
-- To reproduce the "sharpest combination" in MPV Config Builder: open the program's **Preset Combinations** page and click **Sharpest Base Parameters / mpv-lazy General Sharpening / mpv-lazy Anime Sharpening / mpv-lazy Strongest Anime / Built-in Frame Interpolation / mpv-lazy RIFE Frame Interpolation** to apply them with one click.
-  (This text was originally written for the old Tkinter interface; that interface has been removed from the repository and archived in the `.git` history and outside the repo at
-  `..\MPV_Config_Builder_legacy\`. The same page is also available in the new web interface.)
-- The program will **automatically lock** `C:\Program Files\mpv-lazy\portable_config` and read the actual `.glsl` / `.vpy` files in that directory:
+- To reproduce the "sharpest combination" in MPV Config Builder: open **Advanced Mode** (`advanced.html`) and its **Presets / Combinations** section, then click **Sharpest Base Parameters / mpv-lazy General Sharpening / mpv-lazy Anime Sharpening / mpv-lazy Strongest Anime / Built-in Frame Interpolation / mpv-lazy RIFE Frame Interpolation** to apply them with one click. The goal-first workbench (`app.html`) exposes the same combinations in its shaders / combinations view.
+  (The old Tkinter page is retired and archived in `.git` history; the steps below are for the current web interface.)
+- In the **Output** section, click **Auto-detect** or enter the target directory manually (for example `C:\Program Files\mpv-lazy\portable_config`); the program reads the `.glsl` / `.vpy` files that actually exist there:
 
-* Shader / The Sharpening page only lists the 10 shaders that actually exist in mpv-lazy. Check one to use it directly with the actual path, without manually selecting a file.
-  * VS Frame Interpolation page only lists the 15 vpy scripts that actually exist in mpv-lazy. After checking one, it will directly generate `vf=vapoursynth="~~/vs/xxx.vpy"`. Only one can be enabled at a time.
-  * On startup, it reads the current `mpv.conf` from mpv-lazy, and any already enabled options will be automatically checked.
-- Saving: As before, use **Copy** or **Save As mpv.conf**. The program will not automatically overwrite the files in the mpv-lazy directory.
-- Advanced Frame Interpolation: After installing `vapoursynth` + `k7sfunc`, simply select an option (e.g., RIFE_NV) on the **VS Frame Interpolation** page, and the configuration line will be generated automatically.
+  * The **Shader / Sharpening** section only lists shaders actually present in the target directory; selecting one uses its real path with no manual file picking.
+  * The **VS Frame Interpolation** section only lists vpy scripts actually present there; selecting one generates `vf=vapoursynth="~~/vs/xxx.vpy"`. Only one may be enabled at a time.
+  * Loading the target's existing `mpv.conf` syncs already-enabled items into the UI state.
+- Saving: use **Copy** or **Save As** in the top bar to take the config text. To write into the target directory, choose **Separate include file** or **Merge into mpv.conf** in the **Output** section and apply (a backup is made before writing; nothing is overwritten silently).
+- Advanced Frame Interpolation: after installing `vapoursynth` + `k7sfunc`, simply select an entry (e.g., RIFE_NV) in the **VS Frame Interpolation** section, and the configuration line is generated automatically.
 
 > Reminder: All ratings/recommendations are heuristic. Ultimately, please use `Shift+i` in mpv to check `GPU Render Time` and `dropped frames`, based on your actual graphics card.
 

@@ -10,13 +10,27 @@
 from pathlib import Path
 
 from . import textio
-from .analyze import analyze_config_text
+from .analyze import active_values_from_parsed, analyze_config_text
 from .builder import full_check
 from .loader import effective_config, parse_config_text
+from .score import grade_of, overall_score, score_active
+from .i18n import T
 
 
-def _counts(chunks):
-    return {k: len(v) for k, v in chunks.items()}
+def _merged_shaders(data, profiles=()):
+    """issue #56：glsl-shaders 与 append 型按 loader 的展开口径合给计数与冲突检测；
+    profile 小节内的 shader 也一并计入（#41）。"""
+    out = []
+    chunks = [(data.get("shaders") or []), (data.get("shader_appends") or [])]
+    for prof in profiles or ():
+        chunks.append(prof.get("shaders_replace") or [])
+        chunks.append(prof.get("shaders") or [])
+    for chunk in chunks:
+        for s in chunk:
+            s = str(s).strip()
+            if s and s not in out:
+                out.append(s)
+    return out
 
 
 def build_report(path=None, text=None, name=None):
@@ -27,7 +41,10 @@ def build_report(path=None, text=None, name=None):
     if path:
         tf = textio.read(path)
         if tf is None:
-            return {"ok": False, "detail": f"读不了这个文件：{path}"}
+            return {"ok": False, "detail": T(
+                f"读不了这个文件：{path}",
+                f"Cannot read this file: {path}",
+                f"Diese Datei kann nicht gelesen werden: {path}")}
         text = tf.text
         source.update({
             "name": Path(path).name, "size": tf.size, "encoding": tf.encoding_label,
@@ -36,8 +53,11 @@ def build_report(path=None, text=None, name=None):
         })
     if text is None or not text.strip():
         return {"ok": False, "detail": "没有内容可分析（空文件或只有空白）"}
+    # issue #55：text= 直传路径也要剥 BOM，否则首行键名会变成 "\ufeffvo"
+    text = text.lstrip("\ufeff")
     if not source["name"]:
-        source["name"] = "（粘贴 / 上传的文本）"
+        source["name"] = T("（粘贴 / 上传的文本）", "(pasted / uploaded text)",
+                           "(eingefügter / hochgeladener Text)")
     source["lines"] = len(text.splitlines())
     source["size"] = source["size"] or len(text.encode("utf-8"))
 
@@ -49,7 +69,9 @@ def build_report(path=None, text=None, name=None):
     chain = {"files": [], "profiles": [], "sources": {}}
     values, all_values, memc, memc_label = parsed["values"], parsed["all_values"], \
         parsed["memc"], parsed["memc_label"]
-    shaders = parsed["shaders"]
+    profiles = parsed["profiles"]
+    shaders = _merged_shaders(parsed, profiles)
+    scores, overall, grade = analysis["scores"], analysis["overall"], analysis["grade"]
     if path and Path(path).is_file():
         try:
             eff = effective_config(path)
@@ -60,12 +82,18 @@ def build_report(path=None, text=None, name=None):
                      "sources": eff["sources"]}
             values = eff["values"]
             all_values = eff["all_values"]
-            shaders = eff["shaders"] or shaders
+            profiles = eff["profiles"] or profiles
+            shaders = _merged_shaders(eff, profiles)
             memc = eff["memc"] or memc
             memc_label = eff["memc_label"] or memc_label
+            # 评分也按展开后的生效配置算，避免 include 里的 shader/选项不进评分
+            scores = score_active(active_values_from_parsed(eff))
+            overall = overall_score(scores)
+            grade = grade_of(overall)
 
-    # 3) 冲突检测（看全量键，界面不认识不代表 mpv 不认识）
-    issues, conflicts = full_check({"values": all_values, "shaders": shaders, "memc": memc})
+    # 3) 冲突检测（看全量键，界面不认识不代表 mpv 不认识；带 profile 覆盖方向）
+    issues, conflicts = full_check({"values": all_values, "shaders": shaders,
+                                    "memc": memc, "profiles": profiles})
 
     # analyze 自己的问题与建议也一起并进来，去重后按级别排
     merged = []
@@ -90,7 +118,7 @@ def build_report(path=None, text=None, name=None):
         "unknown": len(analysis["unknown"]),
         "blanks": len(analysis.get("blanks") or []),
         "duplicates": len(analysis["duplicates"]),
-        "profiles": len(parsed["profiles"]) or len(chain["profiles"]),
+        "profiles": len(profiles),
         "shaders": len(shaders),
         "effective": len(values),
         "files": len(chain["files"]),
@@ -99,9 +127,9 @@ def build_report(path=None, text=None, name=None):
         "ok": True,
         "source": source,
         "counts": counts,
-        "scores": analysis["scores"],
-        "overall": analysis["overall"],
-        "grade": analysis["grade"],
+        "scores": scores,
+        "overall": overall,
+        "grade": grade,
         "issues": final_issues,
         "suggestions": analysis["suggestions"],
         "conflicts": conflicts,
@@ -111,7 +139,7 @@ def build_report(path=None, text=None, name=None):
         "shaders": shaders,
         "memc": memc,
         "memc_label": memc_label,
-        "profiles": parsed["profiles"] or chain["profiles"],
+        "profiles": profiles,
         "chain": chain,
         "detail": {
             "known": analysis["known"],

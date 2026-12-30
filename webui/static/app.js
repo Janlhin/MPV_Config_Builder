@@ -13,7 +13,7 @@
  */
 (function () {
     'use strict';
-    const L = (k, v) => (window.I18N ? I18N.t('app.' + k, v) : k);
+    const L = (k, v) => (window.I18N ? I18N.t(('app.' + k), v) : k);
     // 英文要分单复数：n 为 1 时取「键1」，中文两条写成一样
     const Ln = (k, n) => L(n === 1 ? k + '1' : k, { n: n });
     const $ = (id) => document.getElementById(id);
@@ -69,7 +69,7 @@
         custom: {}, // 「全部设置」里改的键
         fixed: {}, // 体检里点了「修复」的规则 id
         lastBackup: null,
-        all: { q: '', group: '', items: [], groups: [], total: 0, timer: null,
+        all: { q: '', group: '', items: [], groups: [], total: 0, timer: null, loadSeq: 0,
             tags: null, tag: '', every: null, newKey: '', newVal: '' }, // tags：我的分组（键 → 分组 id）
         check: null,
         keys: null, keyEdits: {}, capture: null, clash: null,
@@ -80,17 +80,24 @@
     const EXT = { views: {}, pend: [], saved: [], inputs: [] };
     // 有 tool 的扩展视图出现在主页工具行和双栏侧栏里
     const extTools = () => Object.keys(EXT.views).filter((n) => EXT.views[n].tool).map((n) => Object.assign({ name: n }, EXT.views[n].tool));
+    // localStorage 可能被旧版本 / 浏览器同步写成 "null"、"123"、数组等合法 JSON 非对象，
+    // 不校验的话 boot() 读 .target 直接 TypeError 白屏（issue #62）。
     const store = {
-        get() { try {
-            return JSON.parse(localStorage.getItem('mpvcb') || '{}');
+        get() {
+            try {
+                const v = JSON.parse(localStorage.getItem('mpvcb') || '{}');
+                return (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
+            }
+            catch (e) {
+                return {};
+            }
+        },
+        set(patch) {
+            try {
+                localStorage.setItem('mpvcb', JSON.stringify(Object.assign({}, store.get(), patch)));
+            }
+            catch (e) { /* 隐私模式 */ }
         }
-        catch (e) {
-            return {};
-        } },
-        set(patch) { try {
-            localStorage.setItem('mpvcb', JSON.stringify(Object.assign(store.get(), patch)));
-        }
-        catch (e) { /* 隐私模式 */ } }
     };
     // 双栏布局（进阶，可选）：同一份数据、同一条写盘路径，只换排布
     const panes = () => store.get().layout === 'panes';
@@ -192,7 +199,12 @@
     async function route() {
         const h = (location.hash || '#/home').replace(/^#\/?/, '').split('/');
         S.view = h[0] || 'home';
-        S.arg = decodeURIComponent(h[1] || '');
+        try {
+            S.arg = decodeURIComponent(h[1] || '');
+        }
+        catch (e) {
+            S.arg = h[1] || '';
+        } // 畸形百分号转义不该击穿路由（issue #62）
         closeMenu();
         if (!panes())
             closeDrawer(); // 双栏里 mpv.conf 是停靠的一栏，切页不收起
@@ -322,8 +334,11 @@
     }
     /* ---- 全部设置：后端 813 项选项库，按需分页搜索 ---- */
     async function loadAll() {
+        const seq = ++S.all.loadSeq;
         if (!S.all.tags) {
             const t = await API.get('/api/tags');
+            if (seq !== S.all.loadSeq)
+                return seq;
             S.all.tags = t && t.ok ? t.tags || {} : {};
         }
         if (S.all.tag) {
@@ -332,6 +347,8 @@
                 S.all.every = [];
                 for (let off = 0;; off += 300) {
                     const p = await API.dbOptions({ offset: off, limit: 300 });
+                    if (seq !== S.all.loadSeq)
+                        return seq;
                     if (!p || !p.ok)
                         break;
                     S.all.every = S.all.every.concat(p.items || []);
@@ -343,14 +360,17 @@
             S.all.items = S.all.every.filter((it) => S.all.tags[it.key] === S.all.tag &&
                 (!q || (it.key + ' ' + (it.label || '') + ' ' + (it.desc || '')).toLowerCase().indexOf(q) >= 0));
             S.all.total = S.all.items.length;
-            return;
+            return seq;
         }
         const r = await API.dbOptions({ q: S.all.q, group: S.all.group, offset: 0, limit: 60 });
+        if (seq !== S.all.loadSeq)
+            return seq;
         if (r && r.ok) {
             S.all.items = r.items || [];
             S.all.groups = r.groups || [];
             S.all.total = r.total || 0;
         }
+        return seq;
     }
     function viewAll() {
         return backLink() + '<h1>' + esc(L('all.h1')) + '</h1>' +
@@ -645,26 +665,35 @@
     }
     function closeMenu() { $('menu').hidden = true; $('menuBtn').setAttribute('aria-expanded', 'false'); }
     /* ------------------------------------------------------------- 动作 */
+    let saveBusy = false;
     async function save() {
+        if (saveBusy)
+            return; // 并发写锁：连点保存 / 连按 Ctrl+S 只写一次
         const p = pending();
         if (!p.count)
             return;
-        const r = await API.configApply(payload(p));
-        if (!r || !r.ok) {
-            toast((r && r.detail) || L('error'), { err: true });
-            return;
+        saveBusy = true;
+        try {
+            const r = await API.configApply(payload(p));
+            if (!r || !r.ok) {
+                toast((r && r.detail) || L('error'), { err: true });
+                return;
+            }
+            S.lastBackup = (r.backups || [])[0] || null;
+            S.sel = {};
+            S.custom = {};
+            S.fixed = {};
+            EXT.saved.forEach((fn) => fn());
+            closeDrawer();
+            await loadConf();
+            if (S.view === 'check')
+                await loadCheck();
+            render();
+            toast(L('saved'), { undo: !!S.lastBackup });
         }
-        S.lastBackup = (r.backups || [])[0] || null;
-        S.sel = {};
-        S.custom = {};
-        S.fixed = {};
-        EXT.saved.forEach((fn) => fn());
-        closeDrawer();
-        await loadConf();
-        if (S.view === 'check')
-            await loadCheck();
-        render();
-        toast(L('saved'), { undo: !!S.lastBackup });
+        finally {
+            saveBusy = false;
+        }
     }
     async function undo() {
         if (!S.lastBackup)
@@ -760,18 +789,32 @@
                 return;
             S.picking = true;
             render();
-            let r = await API.pickDir({ start: true, initial: S.pick || S.target });
-            while (r && r.ok && !r.done)
-                r = await API.pickDir();
-            S.picking = false;
-            if (!r || !r.ok) {
-                render();
-                toast((r && r.detail) || L('start.bad'), { err: true });
-                return;
+            let r;
+            try {
+                r = await API.pickDir({ start: true, initial: S.pick || S.target });
+                // 上限 120 次 × 300ms ≈ 36s，避免系统对话框卡住时前端死循环
+                for (let i = 0; r && r.ok && !r.done && i < 120; i++) {
+                    await new Promise((res) => setTimeout(res, 300));
+                    r = await API.pickDir();
+                }
+                if (r && r.ok && !r.done) {
+                    toast(L('start.bad'), { err: true });
+                    return;
+                }
+                if (!r || !r.ok) {
+                    toast((r && r.detail) || L('start.bad'), { err: true });
+                    return;
+                }
+                if (r.path)
+                    S.pick = r.path;
             }
-            if (r.path)
-                S.pick = r.path;
-            render();
+            catch (e) {
+                toast((e && e.message) || L('start.bad'), { err: true });
+            }
+            finally {
+                S.picking = false;
+                render();
+            }
         },
         async 'start-go'() {
             if (!S.pick)
@@ -801,8 +844,16 @@
             return;
         if (t.id === 'allQ') {
             S.all.q = t.value;
+            S.all.loadSeq++; // 输入即作废在途的旧查询
             clearTimeout(S.all.timer);
-            S.all.timer = setTimeout(async () => { await loadAll(); $('allList').innerHTML = allList(); }, 200);
+            S.all.timer = setTimeout(async () => {
+                if (S.view !== 'all' || !$('allList'))
+                    return;
+                const seq = await loadAll();
+                if (seq !== S.all.loadSeq || S.view !== 'all' || !$('allList'))
+                    return;
+                $('allList').innerHTML = allList();
+            }, 200);
         }
         else if (t.id === 'allNewKey' || t.id === 'allNewVal') {
             S.all[t.id === 'allNewKey' ? 'newKey' : 'newVal'] = t.value;
@@ -882,8 +933,15 @@
         closeDrawer();
         route();
     });
-    document.addEventListener('i18n:change', async () => { await loadGoals(); render(); });
-    window.addEventListener('hashchange', route);
+    document.addEventListener('i18n:change', async () => {
+        if (bootError) {
+            showBootError(bootError);
+            return;
+        }
+        await loadGoals();
+        render();
+    });
+    window.addEventListener('hashchange', () => { route().catch((e) => { showBootError(e); }); });
     window.addEventListener('beforeunload', (e) => {
         if (pending().count || Object.keys(S.keyEdits).length) {
             e.preventDefault();
@@ -891,23 +949,58 @@
         }
     });
     /* ------------------------------------------------------------- 启动 */
-    async function boot() {
-        const st = await API.status();
-        S.status = st && st.version ? st : null;
-        const saved = store.get().target;
-        const found = (st && st.candidate_details || []).filter((d) => d.exists);
-        S.candidates = found.map((d) => Object.assign({}, d, { lazy: st.lazy_pc && d.path === st.lazy_pc }));
-        S.pick = saved || (st && st.lazy_pc) || '';
-        const t = saved || (st && st.target) || '';
-        if (t)
-            await setTarget(t);
-        else
-            await loadGoals();
-        await route();
+    let bootError = null;
+    function bootText(key, fallback) {
+        return (window.I18N ? I18N.t(key) : fallback);
     }
+    /** 后端离线 / 初始化失败时必须在 #main 里给出可见面板与重试入口，不许白屏（issue #45）。 */
+    function showBootError(err) {
+        bootError = err || true;
+        const main = $('main');
+        if (!main)
+            return;
+        const msg = (err && (err.detail || err.message)) || '';
+        const offline = bootText('status.offline', '后端没有响应：界面还在，但读不到配置');
+        const lost = bootText('api.connLost', '后端连接中断：');
+        const retry = bootText('status.retry', '重试');
+        const unknown = bootText('api.unknownError', '未知错误');
+        const hint = msg ? (msg.indexOf(lost) === 0 ? msg : lost + ' ' + msg) : lost + ' ' + unknown;
+        main.innerHTML = '<div class="page narrow" role="alert">' +
+            '<h1>' + esc(offline) + '</h1>' +
+            '<p class="lede">' + esc(hint) + '</p>' +
+            '<div class="row-label"><button type="button" class="btn primary" data-act="boot-retry">' + esc(retry) + '</button></div>' +
+            '</div>';
+        const foot = $('foot');
+        if (foot)
+            foot.innerHTML = '';
+    }
+    async function boot() {
+        bootError = null;
+        try {
+            const st = await API.status();
+            // API.invoke 已把传输失败归一化成 {ok:false, detail}，这里必须转成可见面板
+            if (st && st.ok === false && !MPVCB.STATIC)
+                throw st;
+            S.status = st && st.version ? st : null;
+            const saved = store.get().target;
+            const found = (st && st.candidate_details || []).filter((d) => d.exists);
+            S.candidates = found.map((d) => Object.assign({}, d, { lazy: st.lazy_pc && d.path === st.lazy_pc }));
+            S.pick = saved || (st && st.lazy_pc) || '';
+            const t = saved || (st && st.target) || '';
+            if (t)
+                await setTarget(t);
+            else
+                await loadGoals();
+            await route();
+        }
+        catch (e) {
+            showBootError(e);
+        }
+    }
+    ACT['boot-retry'] = () => { boot(); };
     window.APPX = {
         S, L, Ln, $, svg, grp, unq, sep, confPath, store, when, backLink,
-        render, renderFoot, toast, loadConf, setTarget,
+        render, renderFoot, toast, loadConf, setTarget, showBootError,
         /** 登记一个视图：{ render, load?(arg), cls?, acts?, input?(e) → 已处理返回 true, foot?() | null } */
         view(name, def) {
             EXT.views[name] = def;

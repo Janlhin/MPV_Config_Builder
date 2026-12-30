@@ -34,6 +34,10 @@
   --muted: #5a6377;
   --accent: #2a65d6;
   --accent-2: #6b4df6;
+  --ok: #1F7A44;
+  --warn: #9A5B00;
+  --danger: #C42B3A;
+  --radius: 14px;
   --shadow: 0 8px 24px rgba(20, 30, 60, .10);
 }
 
@@ -1080,6 +1084,15 @@ pre.conf .v {
   cursor: pointer;
   background: var(--panel-2);
   transition: 0.15s;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  width: 100%;
+}
+
+.pick:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .pick:hover {
@@ -1322,7 +1335,7 @@ textarea.raw {
   border-radius: 8px;
   font-family: Consolas, monospace;
   font-size: 12px;
-  color: var(--fg);
+  color: var(--text);
 }
 
 .drawer .drawer-foot {
@@ -1573,7 +1586,7 @@ textarea.raw {
   background: rgba(0, 0, 0, 0.5);
   display: none;
   place-items: center;
-  z-index: 60;
+  z-index: 70;
 }
 
 .modal.open {
@@ -2200,7 +2213,7 @@ body {
   position: fixed;
   top: 0;
   right: 0;
-  z-index: 100;
+  z-index: 1000;
   display: flex;
   height: 44px;
   align-items: stretch;

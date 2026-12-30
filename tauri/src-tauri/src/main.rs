@@ -3,7 +3,8 @@
 //! 职责与 `electron/main.js` 对齐的那几条：
 //!   1. spawn Python 后端，**走 stdio，不开任何端口**；
 //!   2. 把页面的 invoke 请求按 `id` 配对转发给后端；
-//!   3. 退出时先关 stdin 让后端自然收尾，1.5s 不退才 kill（否则会打断正在写的 mpv.conf）；
+//!   3. 退出时先关 stdin 让后端自然收尾，300ms 不退才 kill 并 wait()（否则会打断正在写的 mpv.conf，
+//!      也不能把等待完全异步化：主进程一退出，等待线程会被直接砍掉，kill 后不 wait 会留孤儿）；
 //!   4. 窗口加载的是**同一份** `webui/static`（由 tauri.conf.json 的 frontendDist 指过去），
 //!      前端只有一份，不存在第二份会漂移的副本。
 //!
@@ -30,8 +31,9 @@ use tauri::Manager;
 
 /// 单条请求的上限。与 `main.js` 的 `call(req, timeoutMs = 120000)` 一致。
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
-/// 退出时留给后端收尾的时间（`main.js` 的 `shutdown(1500)`）。
-const SHUTDOWN_GRACE: Duration = Duration::from_millis(1500);
+/// 退出时留给后端收尾的时间（从 1500ms 收紧到 300ms：关窗不能长时间卡住主线程，
+/// 且必须在进程退出前把子进程 reap 掉，所以等待不能纯异步化）。
+const SHUTDOWN_GRACE: Duration = Duration::from_millis(300);
 
 struct Backend {
     stdin: Mutex<Option<ChildStdin>>,
@@ -53,6 +55,44 @@ fn backend() -> &'static Backend {
         dead: Mutex::new(None),
         seq: AtomicU64::new(0),
     })
+}
+
+/// 标记后端不可用，并立刻唤醒所有在途请求（不让它们等满 120s）。
+/// 保留第一条错误原因：后到的 EOF 不该覆盖更具体的 spawn / 写入错误。
+fn mark_backend_dead(reason: String) {
+    let be = backend();
+    {
+        let mut dead = be.dead.lock().unwrap();
+        if dead.is_none() {
+            *dead = Some(reason.clone());
+        }
+    }
+    let waiting: Vec<Sender<Value>> = {
+        let mut pending = be.pending.lock().unwrap();
+        pending.drain().map(|(_, tx)| tx).collect()
+    };
+    for tx in waiting {
+        let _ = tx.send(json!({ "ok": false, "error": reason.clone() }));
+    }
+}
+
+/// 逐行读字节流并做 lossy UTF-8 解码：后端输出任意非 UTF-8 字节都不许断连。
+fn for_each_lossy_line<R: BufRead>(mut reader: R, mut on_line: impl FnMut(&str)) {
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) => break,
+            Ok(_) => {
+                let line = String::from_utf8_lossy(&buf);
+                on_line(line.trim());
+            }
+            Err(e) => {
+                eprintln!("[backend] 读取管道失败：{e}");
+                break;
+            }
+        }
+    }
 }
 
 /* ---------------------------------------------------------------- 路径
@@ -150,10 +190,12 @@ fn spawn_backend(app: &tauri::AppHandle) -> Result<(), String> {
     } else {
         let server = root.join("webui").join("server.py");
         if !server.is_file() {
-            return Err(format!(
+            let msg = format!(
                 "找不到后端脚本：{}（可用 MPVCB_ROOT 指定仓库根）",
                 server.display()
-            ));
+            );
+            mark_backend_dead(msg.clone());
+            return Err(msg);
         }
         let python = std::env::var("MPVCB_PYTHON").unwrap_or_else(|_| "python".to_string());
         let mut c = Command::new(&python);
@@ -175,29 +217,35 @@ fn spawn_backend(app: &tauri::AppHandle) -> Result<(), String> {
     }
 
     let program = cmd.get_program().to_string_lossy().to_string();
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("启动后端失败（{program}）：{e}"))?;
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let msg = format!("启动后端失败（{program}）：{e}");
+            mark_backend_dead(msg.clone());
+            return Err(msg);
+        }
+    };
     let stdin = child.stdin.take();
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "拿不到后端 stdout".to_string())?;
+    let stdout = child.stdout.take();
     let stderr = child.stderr.take();
+    let (Some(stdin), Some(stdout)) = (stdin, stdout) else {
+        kill_and_wait(child);
+        let msg = "拿不到后端 stdio 管道".to_string();
+        mark_backend_dead(msg.clone());
+        return Err(msg);
+    };
 
     let be = backend();
-    *be.stdin.lock().unwrap() = stdin;
+    *be.stdin.lock().unwrap() = Some(stdin);
     *be.child.lock().unwrap() = Some(child);
     *be.dead.lock().unwrap() = None;
 
     // stdout = 协议流，一行一条 JSON。非 JSON 行是 bug，打日志但别装作没看见。
+    // 读线程退出（EOF / 读错误）时立刻标记 dead 并唤醒所有 pending。
     thread::spawn(move || {
-        let reader = BufReader::new(stdout);
-        for line in reader.lines() {
-            let Ok(line) = line else { break };
-            let s = line.trim();
+        for_each_lossy_line(BufReader::new(stdout), |s| {
             if s.is_empty() {
-                continue;
+                return;
             }
             match serde_json::from_str::<Value>(s) {
                 Ok(v) => {
@@ -212,16 +260,16 @@ fn spawn_backend(app: &tauri::AppHandle) -> Result<(), String> {
                     eprintln!("[backend] stdout 出现非 JSON 行（协议被污染）：{cut}");
                 }
             }
-        }
-        *backend().dead.lock().unwrap() = Some("后端已退出".to_string());
+        });
+        mark_backend_dead("后端已退出".to_string());
     });
 
-    // stderr = 日志，原样转出来（**绝不解析**）
+    // stderr = 日志，原样转出来（**绝不解析**）；同样按字节读，避免非 UTF-8 中断日志
     if let Some(err) = stderr {
         thread::spawn(move || {
-            for line in BufReader::new(err).lines().map_while(Result::ok) {
-                eprintln!("[backend] {line}");
-            }
+            for_each_lossy_line(BufReader::new(err), |s| {
+                eprintln!("[backend] {s}");
+            });
         });
     }
 
@@ -252,6 +300,12 @@ fn call_backend(req: Value) -> Value {
     be.pending.lock().unwrap().insert(id, tx);
     msg["id"] = json!(id);
 
+    // 与读线程的 EOF 处理存在竞态：插入 pending 后再核一次 dead，避免漏唤醒等满 120s
+    if let Some(err) = be.dead.lock().unwrap().clone() {
+        be.pending.lock().unwrap().remove(&id);
+        return json!({ "ok": false, "error": err });
+    }
+
     let write_err = {
         let mut guard = be.stdin.lock().unwrap();
         match guard.as_mut() {
@@ -267,7 +321,7 @@ fn call_backend(req: Value) -> Value {
         }
     };
     if let Some(err) = write_err {
-        be.pending.lock().unwrap().remove(&id);
+        mark_backend_dead(format!("写入后端失败：{err}"));
         return json!({ "ok": false, "error": format!("写入后端失败：{err}") });
     }
 
@@ -280,14 +334,20 @@ fn call_backend(req: Value) -> Value {
         }
         Err(_) => {
             be.pending.lock().unwrap().remove(&id);
-            json!({ "ok": false, "error": "后端超时（120000 ms）" })
+            // 后端已退出时读线程会唤醒 pending；这里兜住极窄的竞态窗口
+            if let Some(err) = be.dead.lock().unwrap().clone() {
+                return json!({ "ok": false, "error": err });
+            }
+            let msg = format!("后端超时（{} ms）", REQUEST_TIMEOUT.as_millis());
+            json!({ "ok": false, "error": msg })
         }
     }
 }
 
-/// 先礼后兵：关 stdin 让后端读到 EOF 自己退，等 1.5s，不退才 kill。
+/// 先礼后兵：关 stdin 让后端读到 EOF 自己退，最多等 300ms，不退才 kill + wait。
 fn shutdown_backend() {
     let be = backend();
+    mark_backend_dead("后端已关闭".to_string()); // 关窗时一并唤醒在途请求
     drop(be.stdin.lock().unwrap().take()); // 关管道 = 后端 for-line 读到 EOF
 
     let deadline = Instant::now() + SHUTDOWN_GRACE;
@@ -305,11 +365,17 @@ fn shutdown_backend() {
         if Instant::now() >= deadline {
             break;
         }
-        thread::sleep(Duration::from_millis(50));
+        thread::sleep(Duration::from_millis(20));
     }
-    if let Some(mut child) = be.child.lock().unwrap().take() {
-        let _ = child.kill();
+    if let Some(child) = be.child.lock().unwrap().take() {
+        kill_and_wait(child);
     }
+}
+
+/// kill 之后必须 wait() 回收子进程，否则 Windows 上可能遗留孤儿进程。
+fn kill_and_wait(mut child: Child) {
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /* ------------------------------------------------------------- 窗口 */
@@ -394,6 +460,7 @@ fn main() {
         .setup(|app| {
             if let Err(err) = spawn_backend(app.handle()) {
                 eprintln!("[backend] 启动失败：{err}");
+                mark_backend_dead(err); // 兜底：spawn 失败绝不能报 backendAlive:true
             }
             // 原生菜单：无边框窗口没有菜单栏位置，由标题栏 ☰ 弹出；
             // 事件统一在这里接，菜单项 ID 与 mpvcb_menu 里保持一致。

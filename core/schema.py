@@ -43,13 +43,16 @@ __version__ = VERSION
 FULL_TITLE = APP_TITLE
 TITLE = FULL_TITLE                      # 旧名字，保留兼容
 
+# 兼容旧引用的模块级常量；真正落点由 settings_path() 动态取 user_data_dir()
+# （导入时冻结会在切换数据目录后让设置与预设读写不同目录，issue #54）。
 SETTINGS_PATH = user_data_dir() / "settings.json"
 _SETTINGS_PATH_OVERRIDE = None
 
 
 def settings_path():
-    """settings.json 的落点（可被测试覆盖；默认仍是 SETTINGS_PATH）。"""
-    return Path(_SETTINGS_PATH_OVERRIDE) if _SETTINGS_PATH_OVERRIDE else SETTINGS_PATH
+    """settings.json 的落点（可被测试覆盖；默认动态跟随 user_data_dir()）。"""
+    return (Path(_SETTINGS_PATH_OVERRIDE) if _SETTINGS_PATH_OVERRIDE
+            else user_data_dir() / "settings.json")
 
 
 def set_settings_path(path):
@@ -710,6 +713,71 @@ def value_had_unquoted_hash(raw):
     return False
 
 
+# 选项名：mpv 只认 ASCII 字母/数字/._-，且不能以点或连字符开头
+OPTION_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]*$")
+# 换行 / NUL / 其它 C0 控制符会截断或注入 mpv.conf 行（制表符除外）
+_CONTROL_CHARS = (set(range(0x00, 0x20)) - {0x09}) | {0x7f}
+
+
+def check_option_key(key):
+    """校验选项名能否安全写进 `key = value` 一行，返回 (是否合法, 说明)。"""
+    k = str(key)
+    if not OPTION_KEY_RE.match(k):
+        return False, "选项名只能是字母/数字/._- 且以字母或数字开头"
+    return True, ""
+
+
+def check_option_value(value):
+    """校验选项值是否含换行/控制字符（配置注入防线，issue #35）。"""
+    v = str(value)
+    if any(ord(ch) in _CONTROL_CHARS for ch in v):
+        return False, "选项值不能包含换行或控制字符"
+    return True, ""
+
+
+def _has_unescaped_quote(s):
+    """双引号包裹串里有没有未转义的 `"`（mpv 用 `\\"` 转义）。"""
+    i = 0
+    while i < len(s):
+        if s[i] == "\\" and i + 1 < len(s):
+            i += 2
+            continue
+        if s[i] == '"':
+            return True
+        i += 1
+    return False
+
+
+def _balanced_quotes(s):
+    """引号是否成对闭合（跳过反斜杠转义的下一个字符）。"""
+    quoted = False
+    i = 0
+    while i < len(s):
+        if s[i] == "\\" and i + 1 < len(s):
+            i += 2
+            continue
+        if s[i] == '"':
+            quoted = not quoted
+        i += 1
+    return not quoted
+
+
+def _unquoted_hash(s):
+    """引号外有没有 `#`（mpv 会从引号外的 `#` 开始当注释截掉）。"""
+    quoted = False
+    i = 0
+    while i < len(s):
+        if s[i] == "\\" and i + 1 < len(s):
+            i += 2
+            continue
+        if s[i] == '"':
+            quoted = not quoted
+        elif s[i] == "#" and not quoted:
+            return True
+        i += 1
+    return False
+
+
 def needs_quotes(value):
     """值里有没有必须加引号才能原样传给 mpv 的字符。"""
     v = str(value)
@@ -734,26 +802,64 @@ FILTER_OPTION_KEYS = frozenset({
 
 
 def format_option_value(key, value):
-    """把值格式化成能安全写进 mpv.conf 的样子（该加引号就加）。
+    """把值格式化成能安全写进 mpv.conf 的样子（该加引号就加，非法引号拒绝）。
 
     **这是全项目唯一的选项格式化入口** —— builder（生成）与 writer（合并写回）
     都必须走这里。历史上 merge 路径用裸 f"{key} = {value}"，导致
     `sub-color = #FFD766` 被 mpv 当注释截成空值，而本工具自己的体检还会警告用户
     这个坑 —— 工具自己犯自己警告的错。
+
+    安全底线（issue #35）：换行/控制字符、非法选项名、未转义的内嵌 `"` 一律
+    ValueError 拒绝 —— 既防 `include` / `[profile]` / 任意配置行注入，也避免
+    写出能截断后续内容的非法引号语法。已整体加引号的值（如 `"#FFD766"`）和
+    滤镜自带引号（如 `vapoursynth="~~/vs/x.vpy"`）照旧放行。
     """
+    ok, reason = check_option_key(key)
+    if not ok:
+        raise ValueError(f"非法选项名 {key!r}：{reason}")
     v = str(value).strip()
+    ok, reason = check_option_value(v)
+    if not ok:
+        raise ValueError(f"{key} 的选项值非法：{reason}")
     if v.startswith('"') and v.endswith('"') and len(v) >= 2:
+        if _has_unescaped_quote(v[1:-1]):
+            raise ValueError(f"{key} 的选项值含未转义引号：{v!r}")
         return v                        # 已经带引号，别套两层
-    if key in FILTER_OPTION_KEYS and '="' in v and v.count('"') % 2 == 0:
-        return v                        # 滤镜参数自己带了引号（见 pitfalls.md）
+    if key in FILTER_OPTION_KEYS and '="' in v:
+        if v.count('"') % 2 == 0 and _balanced_quotes(v) and not _unquoted_hash(v):
+            return v                    # 滤镜参数自己带了引号（见 pitfalls.md）
+        raise ValueError(f"{key} 的选项值含未转义引号或注释符：{v!r}")
+    if '"' in v:
+        raise ValueError(f"{key} 的选项值含未转义引号：{v!r}")
     if key in LIST_OPTION_KEYS or needs_quotes(v):
         return f'"{v}"'
     return v
 
 
 def format_option_line(key, value):
-    """`key = value` 一行（值按 format_option_value 处理）。"""
-    return f"{key} = {format_option_value(key, value)}"
+    """`key = value` 一行（键名校验 + 值按 format_option_value 处理）。"""
+    ok, reason = check_option_key(key)
+    if not ok:
+        raise ValueError(f"非法选项名 {key!r}：{reason}")
+    line = f"{key} = {format_option_value(key, value)}"
+    if "\n" in line or "\r" in line or not line.startswith(f"{key} = "):
+        raise ValueError(f"生成的不是单行 `KEY = VALUE`：{line!r}")
+    return line
+
+
+def _catalog_entry_path(p, pc):
+    """把扫描到的文件转成 (展示路径, 写入配置的 path)。
+
+    `scan_dirs` 可以指向配置目录之外的绝对路径，此时 `p.relative_to(pc)`
+    会抛 ValueError —— 不能让整个目录列表接口崩掉（issue #53）。
+    外部文件保留绝对路径，mpv 直接认；目录内的照旧用 `~~/` 相对路径。
+    """
+    try:
+        rel = p.relative_to(Path(pc)).as_posix()
+        return rel, "~~/" + rel
+    except ValueError:
+        absolute = str(p).replace("\\", "/")
+        return absolute, absolute
 
 
 def build_shader_catalog(pc):
@@ -773,13 +879,13 @@ def build_shader_catalog(pc):
                         "q": meta[1], "load": meta[2], "path": path})
     if pc is not None:
         for p in scan_lazy(pc)[0]:
-            rel = p.relative_to(Path(pc)).as_posix()
+            rel, entry_path = _catalog_entry_path(p, pc)
             if rel.lower() in used:
                 continue
             catalog.append({
                 "name": p.stem,
                 "desc": T("自动发现（mpv-lazy 实际文件）：", "Auto-discovered (actual mpv-lazy file): ") + rel,
-                "q": 4, "load": 4, "path": "~~/" + rel,
+                "q": 4, "load": 4, "path": entry_path,
             })
     catalog.sort(key=lambda x: (SHADER_GROUP_ORDER.get(shader_group(x["name"]), 9),
                                 SHADER_PRIORITY.get(x["name"], 500), x["name"]))
@@ -800,10 +906,10 @@ def build_memc_catalog(pc):
                         "desc": T(desc, MEMC_EN.get(name, desc))})
     if pc is not None:
         for p in scan_lazy(pc)[1]:
-            rel = p.relative_to(Path(pc)).as_posix()
+            rel, entry_path = _catalog_entry_path(p, pc)
             if rel.lower() in used:
                 continue
-            catalog.append({"name": p.stem, "desc": T("自动发现（mpv-lazy 实际文件）：", "Auto-discovered (actual mpv-lazy file): ") + rel, "path": "~~/" + rel})
+            catalog.append({"name": p.stem, "desc": T("自动发现（mpv-lazy 实际文件）：", "Auto-discovered (actual mpv-lazy file): ") + rel, "path": entry_path})
     catalog.sort(key=lambda x: (MEMC_GROUP_ORDER.get(memc_group(x["name"]), 9),
                                 MEMC_PRIORITY.get(x["name"], 500), x["name"]))
     return catalog
@@ -1332,7 +1438,11 @@ def validate_native_value(key, value):
 
     先查精选层（NATIVE_TYPES，带建议值），查不到再查全量数据库（R-19）——
     数据库里有 mpv 真实的类型与取值范围，比手写的建议值靠谱。
+    值里带换行/控制字符的一律先拦下，不交给后续类型校验（issue #35）。
     """
+    ok, reason = check_option_value(value)
+    if not ok:
+        return False, reason
     spec = NATIVE_TYPES.get(key)
     db = _db_entry(key)
     if spec is None and db is None:

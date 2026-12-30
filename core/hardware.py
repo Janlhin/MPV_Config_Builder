@@ -4,6 +4,7 @@
 检测失败一律返回 0 或空串，由界面降级为手动输入。
 """
 import ctypes
+import locale
 import subprocess
 
 VREFRESH = 116  # GetDeviceCaps 的刷新率索引
@@ -34,6 +35,24 @@ def refresh_rate():
         return 0
 
 
+def _decode_output(data):
+    """把子进程原始字节解成文本；不认识/损坏的字节绝不抛异常（#59）。
+
+    `text=True` 在读取线程里遇到 GBK 等字节会抛 UnicodeDecodeError，被
+    subprocess 内部吞掉后 stdout 变 None，导致中文 GPU 名静默变空。
+    """
+    if data is None:
+        return ""
+    if isinstance(data, str):
+        return data
+    for enc in ("utf-8", locale.getpreferredencoding(False), "gb18030"):
+        try:
+            return data.decode(enc)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return data.decode("utf-8", errors="replace")
+
+
 def gpu_name():
     """返回第一块显卡的名字，失败返回空串。"""
     try:
@@ -41,8 +60,8 @@ def gpu_name():
             ["powershell", "-NoProfile", "-Command",
              "(Get-CimInstance Win32_VideoController | "
              "Select-Object -First 1 -ExpandProperty Name)"],
-            capture_output=True, text=True, timeout=8)
-        return (out.stdout or "").strip()
+            capture_output=True, timeout=8)
+        return _decode_output(out.stdout).strip()
     except Exception:
         return ""
 

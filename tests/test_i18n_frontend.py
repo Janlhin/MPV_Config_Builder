@@ -75,6 +75,19 @@ class I18nTableParityTest(unittest.TestCase):
         self.assertEqual(self.en["index.art.label"], "Illustration")
         self.assertEqual(self.de["index.art.label"], "Illustration")
 
+    def test_html_i18n_attributes_all_pages(self):
+        """#68：data-i18n-aria-label 等属性也要覆盖，且范围扩到全部静态页。"""
+        pat = re.compile(r"data-i18n(?:-html|-title|-ph|-aria-label)?=\"([^\"]+)\"")
+        bad = []
+        for page in sorted(STATIC.glob("*.html")):
+            for key in pat.findall(page.read_text(encoding="utf-8")):
+                if key not in self.zh:
+                    bad.append(f"{page.name}:{key}")
+        self.assertEqual(bad, [], f"页面 data-i18n* 引用了不存在的键：{bad}")
+        # 反向自检：正则确实认得出 aria-label
+        self.assertIn("index.art.aria.basic", pat.findall(
+            (STATIC / "index.html").read_text(encoding="utf-8")))
+
 
 class SystemDetectionTest(unittest.TestCase):
     @classmethod

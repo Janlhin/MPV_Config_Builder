@@ -93,16 +93,37 @@ def _scan_marker_block(lines, i):
     return start, end, keys, ok
 
 
+def _global_marker_indices(lines):
+    """只返回**全局区**的抬头块行号（issue #53）。
+
+    落在 `[profile]` 里的抬头块不算工具区：那里的键只在 profile 激活时生效，
+    把全局新键塞进去等于写了不生效的配置。
+    """
+    where = _section_map(lines)
+    return [i for i, ln in enumerate(lines)
+            if where[i] is None and MERGE_MARKER_RE.match(ln)]
+
+
+def _clamp_block_end(lines, start, end):
+    """块不能跨过 `[profile]` 表头。"""
+    for i in range(start, end):
+        if SECTION_RE.match(lines[i]):
+            return i
+    return end
+
+
 def marker_block_span(lines):
-    """(最后一个抬头块里所有行的下标集合, 整块的 [start, end))；没有块返回 (set(), None)。
+    """(最后一个**全局**抬头块里所有行的下标集合, 整块的 [start, end))；没有块返回 (set(), None)。
 
     用途是 W-1 的核心判断：判断一个键是"已经在块里"还是"要新建"。
     """
-    idx = [i for i, ln in enumerate(lines) if MERGE_MARKER_RE.match(ln)]
+    idx = _global_marker_indices(lines)
     if not idx:
         return set(), None
     start, end, _keys, _ok = _scan_marker_block(lines, idx[-1])
-    inside = {i for i in range(start, end) if lines[i].strip()
+    end = _clamp_block_end(lines, start, end)
+    where = _section_map(lines)
+    inside = {i for i in range(start, end) if where[i] is None and lines[i].strip()
               and not MERGE_MARKER_RE.match(lines[i])
               and not _BORDER_RE.match(lines[i])}
     return inside, (start, end)
@@ -148,13 +169,14 @@ def clean_duplicate_markers(lines):
     形状就**整体不动**，返回 ([原样], 0)。
     返回 (新行, 删掉了几个块)。
     """
-    idx = [i for i, ln in enumerate(lines) if MERGE_MARKER_RE.match(ln)]
+    idx = _global_marker_indices(lines)
     if len(idx) < 2:
         return list(lines), 0
 
     blocks = []
     for i in idx:
         start, end, keys, ok = _scan_marker_block(lines, i)
+        end = _clamp_block_end(lines, start, end)
         # 只留键行本身 —— 块内原有的空行不带走，否则每写一次就多攒一坨空行
         blocks.append({"start": start, "end": end, "keys": keys, "ok": ok})
 
@@ -198,28 +220,39 @@ def read_text(path):
 
 
 def build_include_text(params, note=""):
-    """生成 include 文件内容。"""
+    """生成 include 文件内容（键名/值统一走 schema 的安全格式化，issue #35）。"""
     lines = list(header_lines())
     if note:
-        lines.append("# " + note)
+        # 抬头注释也不能被换行注入成配置行
+        safe_note = re.sub(r"[\r\n\x00-\x1f\x7f]+", " ", str(note)).strip()
+        lines.append("# " + safe_note)
         lines.append("")
     for key, value in params.items():
-        lines.append(f"{key} = {value}")
+        lines.append(format_option_line(key, value))
     return "\n".join(lines) + "\n"
 
 
-def write_include(target_dir, text, filename=INCLUDE_FILENAME):
+def write_include(target_dir, text, filename=INCLUDE_FILENAME, report=None):
     """写入 include 文件（先备份旧文件），返回 (路径, 备份路径)。
 
-    新文件用 UTF-8 无 BOM；如果这个文件已经存在且是别的编码，就跟它保持一致。
+    新文件用 UTF-8 无 BOM；如果这个文件已经存在且是别的编码/换行风格，
+    就跟它保持一致（issue #52：以前漏传 tf.newline 会把 CRLF 整篇转 LF）。
+    report 传 dict 时带回 {"encoding": 实际编码, "fallback": 是否回退 UTF-8}。
     """
     target = Path(target_dir) / filename
     tf = textio.read(target)
     backup = backup_file(target)
     if tf is not None:
-        textio.write_atomic(target, textio.encode(text, tf.encoding, tf.bom))
+        data, used = textio.encode_report(text, tf.encoding, tf.bom, tf.newline)
+        if report is not None:
+            report["encoding"] = used
+            report["fallback"] = used != ("utf-8" if tf.encoding == "utf-8-sig" else tf.encoding)
+        textio.write_atomic(target, data)
     else:
         textio.write_atomic(target, text.encode("utf-8"))
+        if report is not None:
+            report["encoding"] = "utf-8"
+            report["fallback"] = False
     return target, backup
 
 
@@ -397,7 +430,38 @@ def apply_params_to_lines(lines, params, sections=None):
         fresh = [" " + a for a in appended if a.split("=", 1)[0].strip() not in existing]
         if fresh:
             if span is None:
-                out = _squeeze_blanks(out + _compose_marker_section([], fresh))
+                where_now = _section_map(out)
+                # 抬头块落在 `[profile]` 里时，不能沿用「文件末尾追加」——
+                # 那会把全局新键继续写进 profile；把误落小节的抬头块整体搬到
+                # 第一个小节之前的全局区，既不丢原有键，也不攒出第二个抬头块（issue #53）。
+                ignored = [i for i, ln in enumerate(out)
+                           if where_now[i] is not None and MERGE_MARKER_RE.match(ln)]
+                first_section = next((i for i, ln in enumerate(out)
+                                      if SECTION_RE.match(ln)), None)
+                if ignored and first_section is not None:
+                    drop, carried, carried_keys = set(), [], set()
+                    for i in ignored:
+                        start, end, _keys, _ok = _scan_marker_block(out, i)
+                        end = _clamp_block_end(out, start, end)
+                        for j in range(start, end):
+                            drop.add(j)
+                            if out[j].startswith(" ") and "=" in out[j]:
+                                k = out[j].split("=", 1)[0].strip()
+                                if k not in carried_keys:
+                                    carried_keys.add(k)
+                                    carried.append(out[j])
+                    out = [ln for j, ln in enumerate(out) if j not in drop]
+                    first_section = next((i for i, ln in enumerate(out)
+                                          if SECTION_RE.match(ln)), None)
+                    fresh_keys = {f.split("=", 1)[0].strip() for f in fresh}
+                    fresh = fresh + [c for c in carried
+                                     if c.split("=", 1)[0].strip() not in fresh_keys]
+                    out = _squeeze_blanks(
+                        out[:first_section]
+                        + _compose_marker_section([], fresh)
+                        + out[first_section:])
+                else:
+                    out = _squeeze_blanks(out + _compose_marker_section([], fresh))
             else:
                 # ⚠ 只替换**块本身**，块后面的用户内容原样留在右边。
                 # 以前是"在文件末尾追加"，如果用户在块后面又写了东西，
@@ -510,6 +574,6 @@ def write_lines(path, lines, newline="\n", backup=True, template=None, encoding=
     data, used = textio.encode_report(body, encoding, bom)
     if report is not None:
         report["encoding"] = used
-        report["fallback"] = used != encoding
+        report["fallback"] = used != ("utf-8" if encoding == "utf-8-sig" else encoding)
     textio.write_atomic(p, data)
     return bak

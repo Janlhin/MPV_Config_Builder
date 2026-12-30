@@ -249,6 +249,11 @@ class RealProcessTest(unittest.TestCase):
         finally:
             if p.poll() is None:
                 p.kill()
+            for s in (p.stdin, p.stdout, p.stderr):
+                try:
+                    s.close()
+                except Exception:
+                    pass
 
     def test_three_requests_then_eof(self):
         """AC-7：三条请求 → 三行响应、id 对应、退出码 0。"""
@@ -359,6 +364,63 @@ class SeparationTest(unittest.TestCase):
         extra = self._imports() - allowed
         self.assertEqual(extra, set(),
                          f"stdio.py 多出新依赖 {sorted(extra)}，确认是否必要")
+
+
+class BridgePathGuardTest(unittest.TestCase):
+    """#37：转发器的静态目录穿越校验必须按路径边界判，不能按字符串前缀。"""
+
+    def test_sibling_directory_prefix_cannot_be_read(self):
+        import tempfile
+        import urllib.error
+        import urllib.request
+
+        sys.path.insert(0, str(ROOT / "tools"))
+        import verify  # noqa: E402
+
+        class FakeBackend:
+            def call(self, req):
+                return {"ok": True, "echo": req}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            static = base / "static"
+            sibling = base / "static_evil"
+            static.mkdir()
+            sibling.mkdir()
+            (static / "index.html").write_bytes(b"OK_STATIC")
+            (sibling / "secret.txt").write_bytes(b"LEAKED")
+
+            httpd, port = verify.stdio_make_bridge(FakeBackend(), static_dir=static)
+            try:
+                def get(path):
+                    try:
+                        with urllib.request.urlopen(
+                                f"http://127.0.0.1:{port}{path}", timeout=5) as r:
+                            return r.status, r.read()
+                    except urllib.error.HTTPError as e:
+                        return e.code, e.read()
+
+                code, body = get("/../static_evil/secret.txt")
+                self.assertEqual(code, 404, f"兄弟目录前缀绕过：{code} {body!r}")
+                self.assertNotIn(b"LEAKED", body)
+                code, body = get("/static_evil/secret.txt")
+                self.assertEqual(code, 404)
+                # 正常文件仍可访问（别把校验修成全 404）
+                code, body = get("/index.html")
+                self.assertEqual(code, 200)
+                self.assertEqual(body, b"OK_STATIC")
+                # /api/ 一律 404（转发器只走 /__bridge__）
+                self.assertEqual(get("/api/status")[0], 404)
+                # 同源桥仍转发到 stdio 后端
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/__bridge__",
+                    data=b'{"path":"status"}',
+                    headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    self.assertEqual(json.load(r), {"ok": True, "echo": {"path": "status"}})
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
 
 
 if __name__ == "__main__":
