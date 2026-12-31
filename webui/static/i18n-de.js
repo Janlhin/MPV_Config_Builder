@@ -74,7 +74,6 @@
     'index.art.aria.advanced': 'Illustration: Regler',
     'index.art.aria.expert': 'Illustration: Raster',
     'index.art.aria.hell': 'Illustration: Terminal',
-    'index.art.label': 'Illustration',
     'mode.basic.h2': 'Basis',
     'mode.basic.p': 'Vier Fragen, danach hast du eine funktionierende Konfiguration',
     'mode.basic.li1': 'Du musst keine Optionen verstehen',

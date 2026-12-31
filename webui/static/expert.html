@@ -145,15 +145,17 @@ function renderSidebar() {
     else if (s.id === 'custom') n = APP.custom.trim() ? I18N.t('section.has') : '';
     else if (s.id === 'shader') n = APP.shaders.length || '';
     else if (s.items) n = s.items.filter(x => isOn(x.key)).length || '';
-    return `<div class="side-item${s.id === cur ? ' active' : ''}" data-sec="${esc(s.id)}">
+    return `<button type="button" class="side-item${s.id === cur ? ' active' : ''}"${s.id === cur ? ' aria-current="true"' : ''} data-sec="${esc(s.id)}">
       <span class="ico">${s.icon}</span>${esc(s.name)}
-      ${n ? `<span class="count">${n}</span>` : ''}</div>`;
+      ${n ? `<span class="count">${n}</span>` : ''}</button>`;
   }).join('');
   document.getElementById('sidebar').onclick = e => {
     const el = e.target.closest('.side-item');
     if (!el) return;
     cur = el.dataset.sec;
     render();
+    // 侧栏整块重画，键盘焦点会丢：还给刚选中的那一项
+    document.querySelector('.side-item.active').focus({ preventScroll: true });
     flashPanes();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -200,7 +202,7 @@ const PANES = {
   custom: () => `
     <div class="card">
       <h2 data-i18n="ex.customTitle">🧩 自定义层</h2>
-      <p class="note" data-i18n="ex.customNote">这里写的内容会原样追加到配置末尾，不做校验。
+      <p class="note" data-i18n-html="ex.customNote">这里写的内容会原样追加到配置末尾，不做校验。
         适合写 <code>profile-*</code>、<code>[xxx]</code> 小节，或数据库里暂时没有的键。</p>
       <textarea class="raw" id="customBox" spellcheck="false"
         placeholder="profile-cond=not playlist&#10;[my-profile]&#10;scale=spline36">${esc(APP.custom)}</textarea>
@@ -267,11 +269,11 @@ const PANES = {
       <h2 data-i18n="ex.dlTitle">📦 下载</h2>
       <p class="note" data-i18n="ex.dlNote">本软件不打包任何第三方二进制，全部指向官方发布页。</p>
       <div class="quick" style="margin-top:10px">
-        <a class="btn" target="_blank" href="https://github.com/hooke007/mpv_PlayKit/releases">📥 mpv-lazy</a>
-        <a class="btn" target="_blank" href="https://github.com/stax76/mpv.net/releases">📥 mpv.net</a>
-        <a class="btn" target="_blank" href="https://github.com/mpv-player/mpv/releases">📥 <span data-i18n="ex.mpvOfficial">mpv 官方</span></a>
-        <a class="btn" target="_blank" href="https://hooke007.github.io/unofficial/mpv_shaders.html">📖 <span data-i18n="ex.shaderGuide">shader 说明书</span></a>
-        <a class="btn" target="_blank" href="https://mpv.io/manual/master/">📚 <span data-i18n="ex.manual">mpv 手册</span></a>
+        <a class="btn" target="_blank" rel="noopener" href="https://github.com/hooke007/mpv_PlayKit/releases">📥 mpv-lazy</a>
+        <a class="btn" target="_blank" rel="noopener" href="https://github.com/stax76/mpv.net/releases">📥 mpv.net</a>
+        <a class="btn" target="_blank" rel="noopener" href="https://github.com/mpv-player/mpv/releases">📥 <span data-i18n="ex.mpvOfficial">mpv 官方</span></a>
+        <a class="btn" target="_blank" rel="noopener" href="https://hooke007.github.io/unofficial/mpv_shaders.html">📖 <span data-i18n="ex.shaderGuide">shader 说明书</span></a>
+        <a class="btn" target="_blank" rel="noopener" href="https://mpv.io/manual/master/">📚 <span data-i18n="ex.manual">mpv 手册</span></a>
       </div>
     </div>
     <div class="card">
@@ -305,6 +307,16 @@ const PANES = {
     </div>`
 };
 
+/** ex.customNote 的三语译文都是纯文本，data-i18n-html 刷入后会丢 <code> 样式；
+    这里只把受控记号（profile-* / [xxx]）包回 <code>，其余内容先转义（issue #63）。 */
+function paintCustomNote() {
+  const p = document.querySelector('[data-i18n-html="ex.customNote"]');
+  if (!p) return;
+  const text = esc(I18N.t('ex.customNote'));
+  p.innerHTML = text.replace(/(profile-\*|\[xxx\])/g, '<code>$1</code>');
+}
+document.addEventListener('i18n:change', paintCustomNote);
+
 const WIRE = {
   all: () => {
     renderChips();
@@ -323,6 +335,7 @@ const WIRE = {
     loadDb(true);
   },
   custom: () => {
+    paintCustomNote();
     const box = document.getElementById('customBox');
     document.getElementById('customSave').onclick = () => {
       APP.custom = box.value; changed();
@@ -339,7 +352,11 @@ const WIRE = {
       toast(`已写入 ${k} = ${v}`, 'ok');
     };
   },
-  backup: () => { loadBackups(); },
+  backup: () => {
+    const bk = document.getElementById('bkLoad');
+    if (bk) bk.onclick = loadBackups;   // 刷新列表按钮（issue #63）
+    loadBackups();
+  },
   uosc: () => { loadUosc(); },
   shader: () => {
     const add = document.getElementById('shaderAdd');
@@ -391,14 +408,16 @@ function renderChips() {
   const box = document.getElementById('chips');
   if (!box) return;
   const groups = APP.dbGroups || [];
-  box.innerHTML = `<span class="chip${DB.group ? '' : ' on'}" data-g="">${I18N.t('db.all')}</span>`
-    + groups.map(g => `<span class="chip${DB.group === g ? ' on' : ''}" data-g="${esc(g)}">`
-      + `${DB_GROUP_ICONS[g] || '⚙️'} ${esc(groupLabel(g))}</span>`).join('');
+  const hadFocus = box.contains(document.activeElement);   // 列表读完会重画筛选条，别丢键盘焦点
+  box.innerHTML = `<button type="button" class="chip${DB.group ? '' : ' on'}" aria-pressed="${!DB.group}" data-g="">${I18N.t('db.all')}</button>`
+    + groups.map(g => `<button type="button" class="chip${DB.group === g ? ' on' : ''}" aria-pressed="${DB.group === g}" data-g="${esc(g)}">`
+      + `${DB_GROUP_ICONS[g] || '⚙️'} ${esc(groupLabel(g))}</button>`).join('');
+  if (hadFocus) box.querySelector('.chip.on').focus({ preventScroll: true });
   box.onclick = e => {
     const c = e.target.closest('.chip');
     if (!c) return;
     DB.group = c.dataset.g || '';
-    document.querySelectorAll('#chips .chip').forEach(x => x.classList.toggle('on', x === c));
+    document.querySelectorAll('#chips .chip').forEach(x => x.setAttribute('aria-pressed', x.classList.toggle('on', x === c)));
     loadDb(true);
   };
 }
@@ -840,7 +859,7 @@ APP.onCatalog = () => { if (cur === 'shader') render(); };
 async function boot() {
   loadLocal();
   const [s] = await Promise.all([API.status(), loadOptions()]);
-  document.getElementById('ver').textContent = 'v' + s.version;
+  document.getElementById('ver').textContent = s && s.version ? 'v' + s.version : '';
   APP.dbCount = (APP.options.db && APP.options.db.count) || 0;
   APP.dbGroups = (APP.options.db && APP.options.db.groups) || [];
   if (!APP.target && s.lazy_pc) APP.target = s.lazy_pc;
@@ -883,6 +902,9 @@ async function boot() {
   // 而快捷键映射表（api.js HOTKEY_PRIMARY）正指向它。与其共用的预览卡按钮同一动作。
   const at = document.getElementById('applyTop');
   if (at) at.onclick = () => applyConfig(at);
+  // 顶栏目标目录「更改」：复用 api.js 的目录选择入口（issue #46）
+  const pd = document.getElementById('pickDir');
+  if (pd) pd.onclick = () => promptTarget();
   const sl = document.getElementById('srcLoad');
   if (sl) sl.onclick = async () => {
     const r = await loadExistingConfig(document.getElementById('srcSelect').value);

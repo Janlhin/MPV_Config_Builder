@@ -40,6 +40,7 @@ check_electron_packaged / check_pack / compare_conflicts），每个都重复一
 没有也会跳过。细节看各子命令自己的说明。
 """
 import argparse
+import http.server
 import importlib.util
 import io
 import json
@@ -48,6 +49,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -77,7 +79,8 @@ def script_baseline_problems():
     bad = []
     # 1. 全仓库扫 .bat / .cmd（跳过构建产物与依赖目录）
     SKIP_DIRS = {".git", "node_modules", "__pycache__", "dist",
-                 "release", "win-unpacked", "cache", ".venv", "venv"}
+                 "release", "win-unpacked", "cache", ".venv", "venv",
+                 "target"}  # #65：cargo build 产物不入库，不该触发门禁自身误报
     bats = []
     for dirpath, dirnames, filenames in os.walk(ROOT):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
@@ -102,9 +105,71 @@ def script_baseline_problems():
     return bad, {"bat": len(bats), "ps1": len(ps1s)}
 
 
+def subproc_detail(p, stdout_lines=8, stderr_lines=4):
+    """子进程诊断文本：exit code + stdout 尾部 + stderr 尾部（#65：不得丢弃 stderr）。
+
+    `p.stdout` / `p.stderr` 既可能是 bytes（capture_output）也可能是 str。
+    子进程被系统直接杀掉（内存/句柄不足、启动失败）时两路输出都是空的，
+    以前只打印「(没有 stdout)」完全没有排查线索，这里补上退出码与明确提示。
+    """
+    def _lines(raw):
+        if raw is None:
+            return []
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8", "replace")
+        return [l for l in str(raw).strip().splitlines() if l.strip()]
+
+    out = _lines(p.stdout)
+    err = _lines(p.stderr)
+    rc = getattr(p, "returncode", None)
+    parts = [f"exit={rc}" if rc is not None else "exit=未知",
+             " ‖ ".join(out[-stdout_lines:]) or "(没有 stdout)"]
+    if err:
+        parts.append("stderr: " + " / ".join(err[-stderr_lines:]))
+    if not out and not err:
+        parts.append("子进程没有任何输出（可能启动失败或被系统终止，如内存/句柄不足）")
+    return " ‖ ".join(parts)
+
+
 # ==========================================================================
 # all（原 preflight.py）
 # ==========================================================================
+class AllResult:
+    """#48：✅/❌/⏭/⚠ 四态分离；跳过与警告不计入 passed，也不显示为 ✅。"""
+
+    def __init__(self):
+        self.items = []          # (name, state, detail)；state ∈ ok/fail/skip/warn
+
+    def add(self, name, ok, detail=""):
+        self.items.append((name, "ok" if ok else "fail", detail))
+        mark = "✅" if ok else "❌"
+        print(f"  {mark} {name}" + (f"：{detail}" if detail else ""))
+
+    def skip(self, name, detail=""):
+        self.items.append((name, "skip", detail))
+        print(f"  ⏭  {name}" + (f"：{detail}" if detail else ""))
+
+    def warn(self, name, detail=""):
+        self.items.append((name, "warn", detail))
+        print(f"  ⚠  {name}" + (f"：{detail}" if detail else ""))
+
+    @property
+    def passed(self):
+        return [x for x in self.items if x[1] == "ok"]
+
+    @property
+    def skipped(self):
+        return [x for x in self.items if x[1] == "skip"]
+
+    @property
+    def warned(self):
+        return [x for x in self.items if x[1] == "warn"]
+
+    @property
+    def failed(self):
+        return [x for x in self.items if x[1] == "fail"]
+
+
 def cmd_all():
     """发布前自检：一次跑完所有"发之前必须过"的检查。
 
@@ -135,14 +200,36 @@ def cmd_all():
     import importlib.util
     import io
     import re
+    import shutil
     import subprocess
     import sys
     import unittest
     from pathlib import Path
+    from types import SimpleNamespace
 
     ROOT = Path(__file__).resolve().parent.parent
     sys.path.insert(0, str(ROOT))
-    sys.stdout.reconfigure(encoding="utf-8")
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+
+    def run_check(sub, timeout=600):
+        """跑一个 verify 子检查；超时显式记为失败，绝不挂死 CI 到作业超时。
+
+        各检查本身的判定完全不变（仍按 p.returncode == 0），这里只负责
+        统一超时控制与失败时的可追溯诊断。
+        """
+        cmd = [sys.executable, "-X", "utf8", "-u",
+               str(Path(__file__).parent / "verify.py"), sub]
+        try:
+            return subprocess.run(cmd, capture_output=True, cwd=str(ROOT),
+                                  timeout=timeout)
+        except subprocess.TimeoutExpired as e:
+            err = e.stderr or b""
+            if isinstance(err, str):
+                err = err.encode("utf-8", "replace")
+            return SimpleNamespace(
+                returncode=124, stdout=e.stdout or b"",
+                stderr=err + f"\n子进程超时（>{timeout}s）".encode("utf-8"))
 
     # 界面上能在线打开的文档（webui/server.py 的 DOCS 白名单）+ 发行包该带的
     # 2026-11-25 起按 user/{zh-CN,en}/ 分层存放；根目录只留标准件。
@@ -168,18 +255,7 @@ def cmd_all():
     FORBIDDEN = [re.compile(r"C:\\Users\\Janlhin", re.I)]
 
 
-    class Result:
-        def __init__(self):
-            self.items = []
-
-        def add(self, name, ok, detail=""):
-            self.items.append((name, ok, detail))
-            mark = "✅" if ok else "❌"
-            print(f"  {mark} {name}" + (f"：{detail}" if detail else ""))
-
-        @property
-        def failed(self):
-            return [x for x in self.items if not x[1]]
+    Result = AllResult
 
 
     def check_tests(r):
@@ -187,6 +263,7 @@ def cmd_all():
         suite = unittest.TestLoader().discover(str(ROOT / "tests"), top_level_dir=str(ROOT))
         res = unittest.TextTestRunner(stream=buf, verbosity=2).run(suite)
         bad = len(res.failures) + len(res.errors)
+        skipped = len(res.skipped)
         if bad:
             # 只报「N 项失败」等于把排查成本推给下一次运行 —— CI 上尤其致命：
             # 那边没有交互式环境可以随手重跑，一次运行几分钟。所以明细必须打出来。
@@ -194,8 +271,14 @@ def cmd_all():
             print(buf.getvalue().strip()[-4000:])
             print("————————————————————\n")
         names = [t.id().split("tests.")[-1] for t, _ in (res.failures + res.errors)]
-        r.add(f"单元测试（{res.testsRun} 项）", bad == 0,
+        passed = res.testsRun - bad - skipped
+        r.add(f"单元测试（{res.testsRun} 项，通过 {passed}）", bad == 0,
               "" if bad == 0 else f"{bad} 项失败/报错：" + "、".join(names[:6]))
+        if skipped:
+            # #48：单测里的 skip 不能被 ✅ 吞掉；列名字并设上限（10 条）
+            snames = [t.id().split("tests.")[-1] for t, _ in res.skipped]
+            r.warn(f"单元测试跳过（{skipped} 项，未验证）",
+                   "、".join(snames[:10]) + ("…" if skipped > 10 else ""))
 
 
     def check_compile(r):
@@ -216,12 +299,9 @@ def cmd_all():
 
 
     def check_docs(r):
-        p = subprocess.run([sys.executable, str(ROOT / "tools" / "verify.py"), "docs"],
-                           capture_output=True, text=True, encoding="utf-8",
-                           errors="replace",
-                           cwd=str(ROOT))
-        tail = (p.stdout or "").strip().splitlines()[-1:] or [""]
-        r.add("文档数字与实测一致", p.returncode == 0, "" if p.returncode == 0 else tail[0])
+        p = run_check("docs")
+        r.add("文档数字与实测一致", p.returncode == 0,
+              "" if p.returncode == 0 else subproc_detail(p, stdout_lines=4))
 
 
     def check_files(r):
@@ -285,7 +365,7 @@ def cmd_all():
 
     def check_links(r, offline=False):
         if offline:
-            r.add("下载清单链接可访问", True, "已用 --offline 跳过")
+            r.skip("下载清单链接可访问", "已用 --offline 跳过")
             return
         try:
             from core import dlcenter
@@ -298,8 +378,9 @@ def cmd_all():
                                or "getaddrinfo" in x["detail"] or x["status"] == 0
                                for x in bad)
         if net_down:
-            r.add(f"下载清单链接可访问（{len(results)} 条）", True,
-                  "连不上网，无法判断 —— 不算失败，但发布前请在能联网的机器上再跑一次")
+            # #48：网络不可用是「无法判断」，记警告而非 ✅ 通过（不阻断离线门禁）
+            r.warn(f"下载清单链接可访问（{len(results)} 条）",
+                   "连不上网，无法判断 —— 不算失败，但发布前请在能联网的机器上再跑一次")
         else:
             r.add(f"下载清单链接可访问（{len(results)} 条）", not bad,
                   "失效：" + "、".join(x["id"] for x in bad) if bad else "")
@@ -313,18 +394,15 @@ def cmd_all():
         HTML 里一个入口都看不到，只有真跑一遍才知道有没有撞上页面自己的 DOM/变量。
         """
         if importlib.util.find_spec("uidriver") is None and not (Path(__file__).parent / "uidriver.py").is_file():
-            r.add("顶栏常驻入口实机检查", True, "跳过（找不到 tools/uidriver.py）")
+            r.skip("顶栏常驻入口实机检查", "找不到 tools/uidriver.py")
             return
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from uidriver import find_browser                            # noqa: PLC0415
         if not find_browser():
-            r.add("顶栏常驻入口实机检查", True, "跳过（本机没有 Edge/Chrome）")
+            r.skip("顶栏常驻入口实机检查", "本机没有 Edge/Chrome")
             return
-        p = subprocess.run([sys.executable, "-X", "utf8",
-                            str(Path(__file__).parent / "verify.py"), "topnav"],
-                           capture_output=True, cwd=str(ROOT))
-        tail = p.stdout.decode("utf-8", "replace").strip().splitlines()
-        summary = tail[-1] if tail else "(没有输出)"
+        p = run_check("topnav")
+        summary = subproc_detail(p)
         r.add("顶栏常驻入口实机检查", p.returncode == 0, summary)
 
 
@@ -339,23 +417,15 @@ def cmd_all():
         这是实机检查，不是每台机器都跑得了。但只要能跑，它就必须过。
         """
         if importlib.util.find_spec("uidriver") is None and not (Path(__file__).parent / "uidriver.py").is_file():
-            r.add("i18n 切换实机检查", True, "跳过（找不到 tools/uidriver.py）")
+            r.skip("i18n 切换实机检查", "找不到 tools/uidriver.py")
             return
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from uidriver import find_browser                            # noqa: PLC0415
         if not find_browser():
-            r.add("i18n 切换实机检查", True, "跳过（本机没有 Edge/Chrome）")
+            r.skip("i18n 切换实机检查", "本机没有 Edge/Chrome")
             return
-        p = subprocess.run([sys.executable, "-X", "utf8",
-                            str(Path(__file__).parent / "verify.py"), "i18n"],
-                           capture_output=True, cwd=str(ROOT))
-        tail = p.stdout.decode("utf-8", "replace").strip().splitlines()
-        err = p.stderr.decode("utf-8", "replace").strip().splitlines()
-        detail = tail[-1] if tail else "(没有输出)"
-        if p.returncode != 0 and err:
-            detail += " ‖ stderr: " + " / ".join(err[-4:])
-        r.add("i18n 切换实机检查", p.returncode == 0,
-              tail[-1] if tail else "(没有输出)")
+        p = run_check("i18n")
+        r.add("i18n 切换实机检查", p.returncode == 0, subproc_detail(p))
 
 
     def check_script_baseline(r):
@@ -382,23 +452,15 @@ def cmd_all():
         这是实机检查，不是每台机器都跑得了。
         """
         if importlib.util.find_spec("uidriver") is None and not (Path(__file__).parent / "uidriver.py").is_file():
-            r.add("状态栏与后端提示实机检查", True, "跳过（找不到 tools/uidriver.py）")
+            r.skip("状态栏与后端提示实机检查", "找不到 tools/uidriver.py")
             return
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from uidriver import find_browser                            # noqa: PLC0415
         if not find_browser():
-            r.add("状态栏与后端提示实机检查", True, "跳过（本机没有 Edge/Chrome）")
+            r.skip("状态栏与后端提示实机检查", "本机没有 Edge/Chrome")
             return
-        p = subprocess.run([sys.executable, "-X", "utf8",
-                            str(Path(__file__).parent / "verify.py"), "status"],
-                           capture_output=True, cwd=str(ROOT))
-        tail = p.stdout.decode("utf-8", "replace").strip().splitlines()
-        err = p.stderr.decode("utf-8", "replace").strip().splitlines()
-        detail = tail[-1] if tail else "(没有输出)"
-        if p.returncode != 0 and err:
-            detail += " ‖ stderr: " + " / ".join(err[-4:])
-        r.add("状态栏与后端提示实机检查", p.returncode == 0,
-              tail[-1] if tail else "(没有输出)")
+        p = run_check("status")
+        r.add("状态栏与后端提示实机检查", p.returncode == 0, subproc_detail(p))
 
 
     def check_ctxmenu(r):
@@ -408,23 +470,15 @@ def cmd_all():
         **没有 Edge/Chrome 就跳过，不算失败** —— 同顶栏 / i18n / 状态栏。
         """
         if importlib.util.find_spec("uidriver") is None and not (Path(__file__).parent / "uidriver.py").is_file():
-            r.add("右键菜单实机检查", True, "跳过（找不到 tools/uidriver.py）")
+            r.skip("右键菜单实机检查", "找不到 tools/uidriver.py")
             return
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from uidriver import find_browser                            # noqa: PLC0415
         if not find_browser():
-            r.add("右键菜单实机检查", True, "跳过（本机没有 Edge/Chrome）")
+            r.skip("右键菜单实机检查", "本机没有 Edge/Chrome")
             return
-        p = subprocess.run([sys.executable, "-X", "utf8",
-                            str(Path(__file__).parent / "verify.py"), "ctxmenu"],
-                           capture_output=True, cwd=str(ROOT))
-        tail = p.stdout.decode("utf-8", "replace").strip().splitlines()
-        err = p.stderr.decode("utf-8", "replace").strip().splitlines()
-        detail = tail[-1] if tail else "(没有输出)"
-        if p.returncode != 0 and err:
-            detail += " ‖ stderr: " + " / ".join(err[-4:])
-        r.add("右键菜单实机检查", p.returncode == 0,
-              tail[-1] if tail else "(没有输出)")
+        p = run_check("ctxmenu")
+        r.add("右键菜单实机检查", p.returncode == 0, subproc_detail(p))
 
 
     def check_hotkeys(r):
@@ -436,23 +490,15 @@ def cmd_all():
         **没有 Edge/Chrome 就跳过，不算失败** —— 同顶栏 / i18n / 状态栏 / 右键菜单。
         """
         if importlib.util.find_spec("uidriver") is None and not (Path(__file__).parent / "uidriver.py").is_file():
-            r.add("键盘快捷键实机检查", True, "跳过（找不到 tools/uidriver.py）")
+            r.skip("键盘快捷键实机检查", "找不到 tools/uidriver.py")
             return
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from uidriver import find_browser                            # noqa: PLC0415
         if not find_browser():
-            r.add("键盘快捷键实机检查", True, "跳过（本机没有 Edge/Chrome）")
+            r.skip("键盘快捷键实机检查", "本机没有 Edge/Chrome")
             return
-        p = subprocess.run([sys.executable, "-X", "utf8", "-u",
-                            str(Path(__file__).parent / "verify.py"), "hotkeys"],
-                           capture_output=True, cwd=str(ROOT))
-        tail = p.stdout.decode("utf-8", "replace").strip().splitlines()
-        err = p.stderr.decode("utf-8", "replace").strip().splitlines()
-        detail = tail[-1] if tail else "(没有输出)"
-        if p.returncode != 0 and err:
-            detail += " ‖ stderr: " + " / ".join(err[-4:])
-        r.add("键盘快捷键实机检查", p.returncode == 0,
-              tail[-1] if tail else "(没有输出)")
+        p = run_check("hotkeys")
+        r.add("键盘快捷键实机检查", p.returncode == 0, subproc_detail(p))
 
 
     def check_motion(r):
@@ -464,25 +510,15 @@ def cmd_all():
         **没有 Edge/Chrome 就跳过，不算失败** —— 同其余实机检查。
         """
         if importlib.util.find_spec("uidriver") is None and not (Path(__file__).parent / "uidriver.py").is_file():
-            r.add("界面动效实机检查", True, "跳过（找不到 tools/uidriver.py）")
+            r.skip("界面动效实机检查", "找不到 tools/uidriver.py")
             return
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from uidriver import find_browser                            # noqa: PLC0415
         if not find_browser():
-            r.add("界面动效实机检查", True, "跳过（本机没有 Edge/Chrome）")
+            r.skip("界面动效实机检查", "本机没有 Edge/Chrome")
             return
-        p = subprocess.run([sys.executable, "-X", "utf8", "-u",
-                            str(Path(__file__).parent / "verify.py"), "motion"],
-                           capture_output=True, cwd=str(ROOT))
-        tail = p.stdout.decode("utf-8", "replace").strip().splitlines()
-        err = p.stderr.decode("utf-8", "replace").strip().splitlines()
-        detail = tail[-1] if tail else "(没有输出)"
-        if p.returncode != 0:
-            # 一行不够定位：带出最后 8 行 stdout + stderr 尾部
-            detail = " ‖ ".join(tail[-8:]) or "(没有输出)"
-            if err:
-                detail += " ‖ stderr: " + " / ".join(err[-4:])
-        r.add("界面动效实机检查", p.returncode == 0, detail)
+        p = run_check("motion")
+        r.add("界面动效实机检查", p.returncode == 0, subproc_detail(p))
 
 
     def check_tauri(r):
@@ -493,19 +529,30 @@ def cmd_all():
         预览版是可选形态，不该拖住每次发布自检；但 exe 在，它就必须过。
         """
         if not (ROOT / "tauri" / "src-tauri" / "tauri.conf.json").is_file():
-            r.add("Tauri 预览外壳检查", True, "跳过（没有 tauri/ 脚手架）")
+            r.skip("Tauri 预览外壳检查", "没有 tauri/ 脚手架")
             return
-        p = subprocess.run([sys.executable, "-X", "utf8",
-                            str(Path(__file__).parent / "verify.py"), "tauri"],
-                           capture_output=True, cwd=str(ROOT))
-        tail = p.stdout.decode("utf-8", "replace").strip().splitlines()
-        err = p.stderr.decode("utf-8", "replace").strip().splitlines()
-        detail = tail[-1] if tail else "(没有输出)"
-        if p.returncode != 0:
-            detail = " ‖ ".join(tail[-6:]) or "(没有输出)"
-            if err:
-                detail += " ‖ stderr: " + " / ".join(err[-4:])
-        r.add("Tauri 预览外壳检查", p.returncode == 0, detail)
+        p = run_check("tauri")
+        r.add("Tauri 预览外壳检查", p.returncode == 0, subproc_detail(p))
+
+
+    def check_stdio(r):
+        """#66：把真浏览器 + 真 stdio 后端的端到端防线接进总门禁。"""
+        if importlib.util.find_spec("uidriver") is None and not (Path(__file__).parent / "uidriver.py").is_file():
+            r.skip("stdio 通道端到端检查", "找不到 tools/uidriver.py")
+            return
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from uidriver import find_browser                            # noqa: PLC0415
+        if not find_browser():
+            r.skip("stdio 通道端到端检查", "本机没有 Edge/Chrome")
+            return
+        p = run_check("stdio")
+        r.add("stdio 通道端到端检查", p.returncode == 0, subproc_detail(p))
+
+
+    def check_conflicts(r):
+        """#66：把 4699 组冲突等价性枚举接进总门禁（1~2 秒，无浏览器依赖）。"""
+        p = run_check("conflicts")
+        r.add("冲突规则新旧等价性", p.returncode == 0, subproc_detail(p, stdout_lines=4))
 
 
     def main():
@@ -516,6 +563,21 @@ def cmd_all():
         print("=" * 58)
         print("发布前自检")
         print("=" * 58)
+        # 环境诊断只打印事实，不参与判定：CI 红灯时先看这里，立刻能分清
+        # 「缺浏览器/缺工具导致跳过」与「检查真失败」。离线门禁不依赖
+        # node / npm / sass / cargo，列出它们只是让环境差异可见。
+        try:
+            from uidriver import find_browser                        # noqa: PLC0415
+            browser = find_browser() or "无（实机检查将跳过）"
+        except Exception as e:
+            browser = f"无法加载 tools/uidriver.py：{type(e).__name__}"
+        print(f"环境：Python {sys.version.split()[0]} · {sys.platform} · "
+              f"--offline={'--offline' in sys.argv}")
+        print(f"      Edge/Chrome：{browser}")
+        print(f"      可选工具：node={shutil.which('node') or '无'} · "
+              f"npm={shutil.which('npm') or '无'} · "
+              f"cargo={shutil.which('cargo') or '无'}"
+              "（离线门禁不依赖这些工具）")
         r = Result()
         check_tests(r)
         check_compile(r)
@@ -534,14 +596,23 @@ def cmd_all():
         check_hotkeys(r)
         check_motion(r)
         check_tauri(r)
+        check_stdio(r)
+        check_conflicts(r)
 
         print("-" * 58)
+        counts = (f"通过 {len(r.passed)} · 跳过 {len(r.skipped)} · "
+                  f"警告 {len(r.warned)} · 失败 {len(r.failed)}")
         if r.failed:
-            print(f"❌ 有 {len(r.failed)} 项没过，先修再发：")
-            for name, _ok, detail in r.failed:
+            print(f"❌ {counts}，先修再发：")
+            for name, _state, detail in r.failed:
                 print(f"   · {name} {detail}")
             return 1
-        print("✅ 全部通过")
+        if r.warned:
+            print(f"⚠ {counts}（警告不得视为通过）")
+        elif r.skipped:
+            print(f"⏭ {counts}（跳过项未验证）")
+        else:
+            print(f"✅ {counts} · 全部通过")
         print("\n提醒：发之前还想清楚 ——")
         print("   1. 打包命令要带全（否则文档页与选项库会空）：")
         print("      --add-data \"data;data\"  --add-data \"webui\\static;webui\\static\"")
@@ -554,7 +625,7 @@ def cmd_all():
 # ==========================================================================
 # docs（原 check_docs.py）
 # ==========================================================================
-def cmd_docs():
+def cmd_docs(root=None, tests_override=None):
     """文档数字守门人：检查文档里的关键数字是否与实测一致。
 
     为什么要有它：这个项目吃过一次亏 —— README 说 20 个接口、另一份文档说 21 个，
@@ -569,14 +640,17 @@ def cmd_docs():
     检查会跳过它 —— 别把基线数字刷成现值，那会让"改进了多少"看不出来。
     2026-10-09 拆文档时那一节已移出仓库（在 git 历史里），现在全文都要守；
     `baseline_span()` 留着，以后再放回类似的基线节时照旧能用。
+
+    #65：测试数不再用硬编码白名单，一律以 `count_tests()` 的实测结果为准。
     """
     import re
     import sys
     from pathlib import Path
 
-    ROOT = Path(__file__).resolve().parent.parent
+    ROOT = Path(root).resolve() if root is not None else Path(__file__).resolve().parent.parent
     sys.path.insert(0, str(ROOT))
-    sys.stdout.reconfigure(encoding="utf-8")
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
 
     from webui import api, server  # noqa: E402
 
@@ -602,7 +676,7 @@ def cmd_docs():
         return res.testsRun, len(res.failures) + len(res.errors)
 
 
-    tests, failures = count_tests()
+    tests, failures = count_tests() if tests_override is None else (tests_override, 0)
 
     from core.options_db import load_db  # noqa: E402
 
@@ -611,25 +685,14 @@ def cmd_docs():
     n_zh = _db["meta"].get("with_zh", 0)
 
     CHECKS = [
-        # 只认「历史上真的出现过的测试数」，不能写 \d{3} —— 那会把 829（选项数）、
-        # 726（中文说明数）、117（精选项数）全当成测试数来报。
-        # ⚠ 每次测试数变了，**这里也要跟着加**，否则新数字不在白名单里 = 没人守它。
-        #
-        # ⚠⚠ 白名单有个**天生的盲区**：写错的数字要是不在名单里，就永远匹配不上，
-        # 也就永远查不出来（实测：把 424 手滑成 420，这个模式一个字都不匹配，
-        # 检查照样报"一致 ✓"）。所以底下还有一条「按上下文兜底」的规则。
-        (r"(?<![\d])(181|199|220|222|228|236|259|287|327|352|358|360|392|424|444|476|497|509|547|548|575|595|606|615|645|648|649|650|654|701|705|717|748|765|781|784) 项",
-         tests, "测试数"),
-        # 兜底：**三位数**的 `N 项` 出现在「测试」附近时，必须等于实测总数。
-        #
-        # 为什么需要它：白名单只认「曾经出现过的数字」，所以把现值打错一位
-        # （424 → 420）会**一个字都匹配不上**，检查照样报"一致 ✓"。实测过。
-        # 为什么用"三位数"当判据：实测过全部五份文档，模块分项测试数最大是 **42**
-        # （`vpy.py` 17、`conflicts.py` 28、`test_dlcenter.py` 23…），
-        # 而总数一直是三位数。所以三位数 ≈ 总数，这个界限不会误伤分项。
-        # 若哪天某个模块的分项测试数破百，这条会开始误报 —— 那时再改判据。
-        (r"(?<![\d])(\d{3})(?=\s*项)[^\n]{0,12}?测试", tests, "测试数（按上下文）"),
-        (r"测试[^\n]{0,12}?(?<![\d])(\d{3})(?=\s*项)", tests, "测试数（按上下文）"),
+        # #65：删掉「历史测试数白名单」——每次加测试都要同步名单，名单外的
+        # 现值/错值一律匹配不到，文档数字门禁等于不存在。现在全部从
+        # `count_tests()` 的真实运行结果派生：任何三/四位数的测试项数
+        # 只要出现在「通过 / 失败 / 跳过 / OK」或「测试」附近，都必须等于实测总数。
+        (r"(?<![\d])(\d{3,4})\s*项(?:通过|失败|跳过|OK|全部通过)",
+         tests, "测试数（按结果说法）"),
+        (r"(?<![\d])(\d{3,4})(?=\s*项)[^\n]{0,12}?测试", tests, "测试数（按上下文）"),
+        (r"测试[^\n]{0,12}?(?<![\d])(\d{3,4})(?=\s*项)", tests, "测试数（按上下文）"),
         (r"(?<![\d])(20|21|23|29|31|32|37|39|42) 个(?:JSON )?接口", routes, "接口数"),
         (r"（(16|19|20|23|24|25) 个(?:逻辑)?模块）", modules, "模块数"),
         # ⚠ 下面两条是"按说法兜底"，理由和测试数那条一样：白名单只认出现过的数字，
@@ -703,11 +766,11 @@ def cmd_docs():
                     if "按上下文" in what and re.search(r"\d+\s*项有", line_text):
                         continue
                     line = t[:m.start()].count("\n") + 1
-                    key = (line, want)
+                    got = int(re.search(r"\d+", m.group(0)).group())
+                    key = (line, want, got)
                     if key in seen:
                         continue          # 两条规则命中同一处，只报一次
                     seen.add(key)
-                    got = int(re.search(r"\d+", m.group(0)).group())
                     if got != want:
                         bad.append(f"{what} 写 {got} 实际 {want} @{line}行")
             bad_total += len(bad)
@@ -1350,8 +1413,8 @@ def cmd_status():
                 # 机器上没有 mpv 配置目录时，状态栏本来就没有东西可显示 ——
                 # 这是**环境缺件**，不是状态栏坏了。按本项目的约定：缺件跳过，不算失败。
                 # 2026-10-09：CI 上没有 mpv，这一项被判成失败，属误报。
-                c("状态栏读到了目标配置路径", True,
-                  f"跳过（本机没有 mpv 配置目录，target={tgt!r}）")
+                c.skip("状态栏读到了目标配置路径",
+                       f"本机没有 mpv 配置目录，target={tgt!r}")
             else:
                 c("状态栏读到了目标配置路径", "mpv" in tgt.lower(),
                   f"target={tgt!r}")
@@ -1945,9 +2008,18 @@ def cmd_motion():
                anim: getComputedStyle(b, '::after').animationName };
     })()
     """
+    # #49：旧版在 applyTop 上挂自己的 click 监听再自己派发点击，断言
+    # `window.__top == 1` —— 只证明「自己挂的监听器收到了自己发的 click」，
+    # 对 `at.onclick = null` 这个原始回归完全免疫。改为探真实生产副作用：
+    # 桩掉 API.post 记录 `/api/config/apply` 请求，再点真的 #applyTop，
+    # 断言 applyConfig 真的走到了提交路径（不写盘）。
     TOP_SPY = ("(() => { const t = document.getElementById('applyTop'); if (!t) return -1;"
-               " window.__top = 0; t.addEventListener('click', () => { window.__top++; });"
-               " t.click(); return window.__top; })()")
+               " window.__applyCalls = []; const orig = API.post;"
+               " API.post = (path) => { window.__applyCalls.push(path);"
+               "   return Promise.resolve({ok:true, detail:'stub'}); };"
+               " APP.target = APP.target || 'C:/mpv-config-demo'; APP.loaded = true;"
+               " t.click(); API.post = orig;"
+               " return window.__applyCalls.filter(p => p === '/api/config/apply').length; })()")
     PANE_TEST = ("(() => { const items = document.querySelectorAll('.side-item');"
                  " if (items.length < 2) return false; items[1].click(); return true; })()")
     PANE_PROBE = ("(() => { const p = document.getElementById('panes');"
@@ -2052,13 +2124,21 @@ def cmd_motion():
             c("展开容器有 grid-rows 过渡",
               "grid-template-rows" in (cdp.js(EXPAND_PROBE).get("tp") or ""))
             cdp.js(CLICK_LABEL)
-            time.sleep(0.25)
-            e1 = cdp.js(EXPAND_PROBE)
+            e1 = None
+            for _ in range(12):
+                time.sleep(0.1)
+                e1 = cdp.js(EXPAND_PROBE)
+                if (e1.get("h") or 0) > 0 and e1.get("open") is True:
+                    break
             c("点 label 后展开（高度 > 0）", (e1.get("h") or 0) > 0 and e1.get("open") is True,
               f"h={e1.get('h')} open={e1.get('open')}")
             cdp.js(CLICK_LABEL)
-            time.sleep(0.25)
-            e2 = cdp.js(EXPAND_PROBE)
+            e2 = None
+            for _ in range(12):
+                time.sleep(0.1)
+                e2 = cdp.js(EXPAND_PROBE)
+                if e2.get("h") == 0 and e2.get("open") is False:
+                    break
             c("再点后收起（高度归 0）", e2.get("h") == 0 and e2.get("open") is False,
               f"h={e2.get('h')} open={e2.get('open')}")
 
@@ -2098,6 +2178,86 @@ def cmd_motion():
 # ==========================================================================
 # stdio（原 check_stdio_ui.py）
 # ==========================================================================
+def stdio_make_bridge(backend, static_dir=None):
+    """把浏览器发来的请求转给 stdio 后端，并**顺便同源提供静态文件**。
+
+    提到模块级是为了让单元测试能直接打 `/../static_evil/secret.txt` 这类
+    兄弟目录穿越（#37），不必起真实浏览器。
+
+    ⚠ 为什么要连静态文件一起发：如果页面在 A 源、转发器在 B 源，
+    注入的 `fetch('/__bridge__')` 就是跨源请求；`Content-Type: application/json`
+    还会触发 OPTIONS 预检 —— 那就得给转发器加一整套 CORS 头，
+    而**这套头在真实外壳里根本不存在**（Tauri 那边的页面是资源协议 + 管道）。
+    同源提供之后 CORS 问题自然消失，测试也更接近真场景。
+
+    **只认 `/__bridge__` 这一个 API 路径**，其它 `/api/...` 一律 404 ——
+    所以页面上的 API 调用没有别的路可走，只能走 stdio 通道。
+    """
+    import mimetypes
+    static = (Path(static_dir) if static_dir is not None else ROOT / "webui" / "static").resolve()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, obj, code=200):
+            body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _send_file(self, rel):
+            # #37：`str.startswith(str(static))` 没检查分隔符边界，兄弟目录
+            # `webui/static_evil/` 会绕过 ../ 穿越校验。改用 resolve + relative_to。
+            target = (static / rel).resolve()
+            try:
+                target.relative_to(static)
+            except ValueError:
+                self._send({"ok": False, "error": "没有这个文件"}, 404)
+                return
+            if not target.is_file():
+                self._send({"ok": False, "error": "没有这个文件"}, 404)
+                return
+            body = target.read_bytes()
+            ctype = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
+            if ctype.startswith("text/") or ctype.endswith(("javascript", "json")):
+                ctype += "; charset=utf-8"
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            path = self.path.split("?")[0]
+            if path in ("/", ""):
+                path = "/index.html"
+            if path.startswith("/api/"):
+                # 故意 404：证明前端的 API 调用没走 HTTP
+                self._send({"ok": False, "error": "本测试里 /api/ 一律不通，必须走 stdio"}, 404)
+                return
+            self._send_file(path.lstrip("/"))
+
+        def do_POST(self):
+            if self.path != "/__bridge__":
+                self._send({"ok": False, "error": "只有 /__bridge__，别的路径不走这里"}, 404)
+                return
+            n = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(n) if n else b"{}"
+            try:
+                req = json.loads(raw.decode("utf-8"))
+            except ValueError:
+                self._send({"ok": False, "error": "转发器收到的不是 JSON"}, 400)
+                return
+            self._send(backend.call(req))
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd, httpd.server_address[1]
+
+
 def cmd_stdio():
     """W-4 第③步实机验证：让 9 个页面**真正跑在 stdio 通道上**。
 
@@ -2209,75 +2369,7 @@ def cmd_stdio():
                 self.proc.kill()
 
 
-    def make_bridge(backend):
-        """把浏览器发来的请求转给 stdio 后端，并**顺便同源提供静态文件**。
-
-        ⚠ 为什么要连静态文件一起发：如果页面在 A 源、转发器在 B 源，
-        注入的 `fetch('/__bridge__')` 就是跨源请求；`Content-Type: application/json`
-        还会触发 OPTIONS 预检 —— 那就得给转发器加一整套 CORS 头，
-        而**这套头在真实外壳里根本不存在**（Tauri 那边的页面是资源协议 + 管道）。
-        同源提供之后 CORS 问题自然消失，测试也更接近真场景。
-
-        **只认 `/__bridge__` 这一个 API 路径**，其它 `/api/...` 一律 404 ——
-        所以页面上的 API 调用没有别的路可走，只能走 stdio 通道。
-        """
-        import mimetypes
-        static = ROOT / "webui" / "static"
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def log_message(self, *a):
-                pass
-
-            def _send(self, obj, code=200):
-                body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-                self.send_response(code)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def _send_file(self, rel):
-                # 只允许静态目录里的文件，挡掉 ../ 穿越
-                target = (static / rel).resolve()
-                if not str(target).startswith(str(static.resolve())) or not target.is_file():
-                    self._send({"ok": False, "error": "没有这个文件"}, 404)
-                    return
-                body = target.read_bytes()
-                ctype = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
-                if ctype.startswith("text/") or ctype.endswith(("javascript", "json")):
-                    ctype += "; charset=utf-8"
-                self.send_response(200)
-                self.send_header("Content-Type", ctype)
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def do_GET(self):
-                path = self.path.split("?")[0]
-                if path in ("/", ""):
-                    path = "/index.html"
-                if path.startswith("/api/"):
-                    # 故意 404：证明前端的 API 调用没走 HTTP
-                    self._send({"ok": False, "error": "本测试里 /api/ 一律不通，必须走 stdio"}, 404)
-                    return
-                self._send_file(path.lstrip("/"))
-
-            def do_POST(self):
-                if self.path != "/__bridge__":
-                    self._send({"ok": False, "error": "只有 /__bridge__，别的路径不走这里"}, 404)
-                    return
-                n = int(self.headers.get("Content-Length") or 0)
-                raw = self.rfile.read(n) if n else b"{}"
-                try:
-                    req = json.loads(raw.decode("utf-8"))
-                except ValueError:
-                    self._send({"ok": False, "error": "转发器收到的不是 JSON"}, 400)
-                    return
-                self._send(backend.call(req))
-
-        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
-        return httpd, httpd.server_address[1]
+    make_bridge = stdio_make_bridge
 
 
     # 页面里注入的东西：把 API 调用改道到转发器，并记账任何漏到 HTTP 的 /api/ 请求。
@@ -2680,9 +2772,8 @@ def cmd_presets():
 def cmd_ui():
     """自绘候选下拉的实机验证（CDP，零依赖）。
 
-    跑法（仓库根目录）：
-        py -3 webui\\server.py --port 8765 --no-window     # 另开一个窗口
-        py -3 tools\\check_ui.py
+    跑法（仓库根目录，**自起临时后端，端口自动挑**）：
+        py -3 tools\\verify.py ui
 
     为什么非要真机跑一遍：
       · 白底大气泡之所以改不动，正因为它不在 DOM 里、截图工具也抓不到。
@@ -2731,7 +2822,27 @@ def cmd_ui():
             s.close()
 
     PORT = free_port()
-    URL = "http://127.0.0.1:8765/advanced.html#g:字幕样式"
+    # #66：不再假定 8765 上有人手动起了后端 —— 自起临时后端，端口随机。
+    WEB_PORT = free_port()
+    URL = f"http://127.0.0.1:{WEB_PORT}/advanced.html#g:字幕样式"
+
+    def start_server(port):
+        proc = subprocess.Popen(
+            [sys.executable, "-X", "utf8", str(ROOT / "webui" / "server.py"),
+             "--port", str(port), "--no-window"],
+            cwd=str(ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=1) as f:
+                    json.load(f)
+                return proc
+            except Exception:
+                if proc.poll() is not None:
+                    raise RuntimeError("后端启动失败（进程已退出）")
+                time.sleep(0.4)
+        proc.kill()
+        raise RuntimeError("后端 30 秒内没起来")
 
 
     def find_browser():
@@ -2848,6 +2959,7 @@ def cmd_ui():
 
     def main():
         SHOTS.mkdir(exist_ok=True)
+        srv = start_server(WEB_PORT)
         profile = tempfile.mkdtemp(prefix="dsh-cdp-")
         proc = subprocess.Popen([
             find_browser(), "--headless=new", f"--remote-debugging-port={PORT}",
@@ -3111,7 +3223,7 @@ def cmd_ui():
             c.js("closeCombo()")
 
             print("== 完全体页面（原生层）也要能用 ==")
-            c.call("Page.navigate", url="http://127.0.0.1:8765/expert.html")
+            c.call("Page.navigate", url=f"http://127.0.0.1:{WEB_PORT}/expert.html")
             time.sleep(4.0)
             # 完全体默认只渲染一个分组（每屏几十项），搜索框只挂在「全部选项」那一屏。
             c.js("""(() => {
@@ -3184,7 +3296,7 @@ def cmd_ui():
             print("== 地狱模式：参数补全（第 14 项 ①） ==")
             # 为什么也要真机验：面板位置靠 canvas 量前缀宽度、键盘替换靠 setRangeText，
             # 这两件事读代码都"看起来对" —— 只有在真浏览器里按一次才知道有没有生效。
-            c.call("Page.navigate", url="http://127.0.0.1:8765/hell.html")
+            c.call("Page.navigate", url=f"http://127.0.0.1:{WEB_PORT}/hell.html")
             time.sleep(3.0)
 
             def acPanel():
@@ -3274,6 +3386,11 @@ def cmd_ui():
                 proc.wait(timeout=10)
             except Exception:
                 proc.kill()
+            srv.terminate()
+            try:
+                srv.wait(timeout=10)
+            except Exception:
+                srv.kill()
     main()
 
 # ==========================================================================
@@ -3321,7 +3438,7 @@ def cmd_tauri():
     CAPS = SRC / "capabilities" / "default.json"
     EXE = SRC / "target" / "debug" / "mpv-config-builder.exe"
 
-    PASS, FAIL = [], []
+    PASS, FAIL, SKIP = [], [], []
 
 
     def ck(label, cond, detail=""):
@@ -3332,12 +3449,16 @@ def cmd_tauri():
 
     def report():
         print()
+        counts = f"通过 {len(PASS)} · 跳过 {len(SKIP)} · 失败 {len(FAIL)}"
         if FAIL:
-            print(f"❌ {len(FAIL)} 项没过：")
+            print(f"❌ {counts}：")
             for x in FAIL:
                 print("   - " + x)
             return 1
-        print(f"✅ 全部通过（{len(PASS)} 项）")
+        if SKIP:
+            print(f"⏭ {counts}（跳过项未验证）")
+            return 0
+        print(f"✅ {counts} · 全部通过")
         return 0
 
 
@@ -3499,6 +3620,7 @@ def cmd_tauri():
         # ---- 2. 动态：窗口真跑起来了吗 ----
         if not EXE.is_file():
             print("  ⏭  跳过实机（没有 exe）：先跑 cd tauri/src-tauri && cargo build")
+            SKIP.append("Tauri 实机（没有 exe）")
             return report()
 
         port = free_port()
@@ -4350,19 +4472,32 @@ COMMANDS = {
 def main(argv=None):
     if argv is None:
         argv = sys.argv
-    name = argv[1] if len(argv) > 1 else "all"
+    old_argv = sys.argv
+    args = list(argv[1:])
+    name = args[0] if args else "all"
     if name in ("-h", "--help", "help"):
         print(__doc__)
         return 0
-    if name.startswith("-"):
-        # 参数直通 preflight（如 --offline），不重排 argv
-        return cmd_all()
-    if name not in COMMANDS:
-        print(f"❌ 未知子命令：{name}\n")
-        print(__doc__)
-        return 2
-    sys.argv = [argv[0], *argv[2:]]
-    return COMMANDS[name]()
+    try:
+        if name.startswith("-"):
+            # #65：只允许明确登记的顶层选项，未知参数必须报错退出（2），
+            # 不能静默跑 3 分钟全量门禁甚至意外联网。
+            ap = argparse.ArgumentParser(prog=Path(argv[0]).name, add_help=True)
+            ap.add_argument("--offline", action="store_true", help="跳过联网检查")
+            try:
+                opts = ap.parse_args(args)
+            except SystemExit as e:
+                return e.code if isinstance(e.code, int) else 2
+            sys.argv = [argv[0]] + (["--offline"] if opts.offline else [])
+            return cmd_all()
+        if name not in COMMANDS:
+            print(f"❌ 未知子命令：{name}\n")
+            print(__doc__)
+            return 2
+        sys.argv = [argv[0], *args[1:]]
+        return COMMANDS[name]()
+    finally:
+        sys.argv = old_argv
 
 
 if __name__ == "__main__":

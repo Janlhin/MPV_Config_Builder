@@ -405,7 +405,9 @@ def translate_doc(src, dst, budget):
             parts.append(fence + "\n" + results[idx] + "\n" + indent + "```")
         else:
             parts.append(results[idx])
-    dst.write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+    # #68：LF 红线——Path.write_text() 在 Windows 会写 CRLF，必须显式 newline="\n"
+    with dst.open("w", encoding="utf-8", newline="\n") as f:
+        f.write("\n\n".join(parts) + "\n")
     return len(units)
 
 
@@ -423,12 +425,16 @@ def check_pair(src, dst):
     return problems
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--only", default="")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     pairs = [p for p in PAIRS if not args.only or args.only in p[0]]
+    if args.only and not pairs:
+        print(f"❌ --only {args.only!r} 没有匹配任何文档（可选："
+              + ", ".join(p[0] for p in PAIRS) + "）")
+        return 2
     failed = 0
     for name, en in pairs:
         src, dst = DOCS / name, DOCS / en

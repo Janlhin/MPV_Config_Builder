@@ -16,10 +16,12 @@
 为什么单独处理 [小节]：mpv 的 `[name]` 是 profile，里面的选项只在条件满足时生效。
 把它们当全局选项读进来、再写回去，等于悄悄改了播放行为 —— 这里一律分开对待。
 """
+import os
 from pathlib import Path
 import re as _re
 
 from .i18n import T
+from .paths import canonical_path, path_key
 
 from . import textio
 from .schema import (
@@ -80,14 +82,16 @@ def parse_config_text(text):
     hash_keys = []          # 值里有没加引号的 #（会被 mpv 当注释截掉）
     current = None
 
-    for raw_line in text.splitlines():
+    for raw_line in text.lstrip("\ufeff").splitlines():
         s = raw_line.strip()
         if not s or s.startswith("#") or s.startswith(";"):
             continue
         sec = SECTION_RE.match(s)
         if sec:
+            # issue #41：shader 键在循环内直接 extend，必须随 profile 一起初始化
             current = {"name": sec.group("name").strip(), "values": {},
-                       "keys": [], "desc": "", "cond": "", "raw": {}}
+                       "keys": [], "desc": "", "cond": "", "raw": {},
+                       "shaders": [], "shaders_replace": []}
             profiles.append(current)
             continue
         if "=" not in s:
@@ -206,6 +210,43 @@ MAX_INCLUDE_DEPTH = 8
 MAX_INCLUDE_FILES = 24
 
 
+def inside_roots(path, roots):
+    """path 是否落在 roots 任一根内；roots=None 表示不限制（兼容旧调用）。
+
+    空/空白 root 一律跳过：`Path("")` 会解析成当前工作目录，若参与判定会造成
+    fail-open（任意相对路径都被当成白名单内）。跨模块统一使用这个公开函数。
+    """
+    if roots is None:
+        return True
+    p_key = path_key(path)
+    if p_key is None:
+        return False
+    for root in roots:
+        if root is None or (isinstance(root, str) and not root.strip()):
+            continue
+        if isinstance(root, Path) and not root.parts:   # Path("") / Path(".") = CWD
+            continue
+        r_key = path_key(root)
+        if r_key is None:
+            continue
+        if p_key == r_key:
+            return True
+        # 用比较键做前缀判定并卡分隔符边界（避免 C:\foo 误配 C:\foobar）；
+        # 统一走 path_key 可展开 8.3 短名并做 Windows 大小写折叠。
+        prefix = r_key if r_key.endswith(os.sep) else r_key + os.sep
+        if p_key.startswith(prefix):
+            return True
+    return False
+
+
+_inside_roots = inside_roots  # 兼容旧调用方
+
+
+def _canon(p):
+    """规整路径（展开 8.3 短名与符号链接）；极端情况退回 resolve()。"""
+    return canonical_path(p) or Path(p).resolve()
+
+
 def resolve_include_path(target, base_dir, root_dir):
     """把 mpv 的 include 目标解析成绝对路径。`~~/` 相对于主配置目录。"""
     t = str(target).strip().strip('"').strip("'")
@@ -215,25 +256,34 @@ def resolve_include_path(target, base_dir, root_dir):
     if low.startswith("~~desktop/") or low.startswith("~~home/"):
         return None                       # 不是配置文件，跳过
     if t.startswith("~~/"):
-        return (Path(root_dir) / t[3:]).resolve()
+        return _canon(Path(root_dir) / t[3:])
     if t.startswith("~~"):
-        return (Path(root_dir) / t[2:].lstrip("/\\")).resolve()
+        return _canon(Path(root_dir) / t[2:].lstrip("/\\"))
+    # issue #53：mpv 的 `~/` 是用户主目录，不是配置目录里的字面 "~" 子目录
+    if t.startswith("~/") or t.startswith("~\\"):
+        return _canon(Path.home() / t[2:])
+    if t == "~":
+        return _canon(Path.home())
     p = Path(t)
     if not p.is_absolute():
         p = Path(base_dir) / p
-    return p.resolve()
+    return _canon(p)
 
 
-def load_chain(path, root_dir=None, _seen=None, _depth=0):
+def load_chain(path, root_dir=None, _seen=None, _depth=0, roots=None):
     """跟着 include 一行行走下去，返回 (节点列表, 读到的文件数)。
 
     节点顺序 = mpv 的展开顺序，后面的覆盖前面的。缺文件不报错，只记 missing。
+    `roots` 给定时，**每一跳**（含入口文件）都必须落在根集合内，越界的 include
+    不读、不展开，并在首节点的 missing 里标 `blocked=True` 供调用方核对。
     """
-    p = Path(path).resolve()
+    p = _canon(path)
     if _seen is None:
         _seen = set()
     nodes = []
     if _depth > MAX_INCLUDE_DEPTH or len(_seen) >= MAX_INCLUDE_FILES:
+        return nodes, len(_seen)
+    if roots is not None and not inside_roots(p, roots):
         return nodes, len(_seen)
     if p in _seen or not p.is_file():
         return nodes, len(_seen)
@@ -242,7 +292,7 @@ def load_chain(path, root_dir=None, _seen=None, _depth=0):
     tf = textio.read(p)
     if tf is None:
         return nodes, len(_seen)
-    root = Path(root_dir).resolve() if root_dir else p.parent
+    root = _canon(root_dir) if root_dir else p.parent
     data = parse_config_text(tf.text)
     nodes.append({
         "path": str(p),
@@ -271,15 +321,25 @@ def load_chain(path, root_dir=None, _seen=None, _depth=0):
         child = resolve_include_path(target, p.parent, root)
         if child is None:
             continue
+        # issue #53：`~~/../../x.conf` 会越过配置根目录；给出可见 warning
+        # （roots 给定时由下面的白名单直接拦下，不读越界文件）。
+        if target.lstrip('"').strip("'").lower().startswith("~~") \
+                and not inside_roots(child, [root]):
+            nodes[0].setdefault("include_warnings", []).append(
+                f"include 目标 {target} 越过了 ~~ 配置根目录（{root}），请确认是否为预期路径。")
+        if roots is not None and not inside_roots(child, roots):
+            nodes[0]["missing"].append({"target": target, "path": str(child),
+                                        "blocked": True})
+            continue
         if not child.is_file():
             nodes[0]["missing"].append({"target": target, "path": str(child)})
             continue
-        sub, _count = load_chain(child, root, _seen, _depth + 1)
+        sub, _count = load_chain(child, root, _seen, _depth + 1, roots=roots)
         nodes.extend(sub)
     return nodes, len(_seen)
 
 
-def effective_config(path):
+def effective_config(path, roots=None):
     """算出「mpv 实际会用到什么」：按 include 展开，后面的覆盖前面的。
 
     返回 {
@@ -291,7 +351,7 @@ def effective_config(path):
       warnings: [str],
     }
     """
-    nodes, _ = load_chain(path)
+    nodes, _ = load_chain(path, roots=roots)
     if not nodes:
         return {"files": [], "values": {}, "sources": {}, "shaders": [],
                 "shader_appends": [], "shader_append_key": "",
@@ -322,8 +382,10 @@ def effective_config(path):
         for key in node.get("hash_keys") or []:
             if key not in hash_keys:
                 hash_keys.append(key)
-        if node["shaders"]:
-            shaders = list(node["shaders"])   # glsl-shaders 是整表替换
+        # issue #53：glsl-shaders 是整表替换，**出现即覆盖**（连 `glsl-shaders=`
+        # 空值也要清掉之前的链），不能按「非空才覆盖」处理。
+        if "glsl-shaders" in node["all_values"]:
+            shaders = list(node["shaders"])
         for path in node.get("shader_appends") or []:
             if path not in shader_appends:    # append 型是累加，跨文件叠加
                 shader_appends.append(path)
@@ -343,6 +405,9 @@ def effective_config(path):
                              "keys": prof["keys"], "desc": prof.get("desc", ""),
                              "cond": prof.get("cond", ""),
                              "values": prof.get("values", {})})
+        for msg in node.get("include_warnings") or []:
+            if msg not in warnings:
+                warnings.append(msg)
         if node["text_file"].lossy:
             warnings.append(f"{node['name']} 里有字节无法按 {node['text_file'].encoding} 解码，"
                             f"保底替换过，建议先另存一份再改。")
@@ -371,8 +436,11 @@ def effective_config(path):
 
 # ---------------------------------------------------------------- 对外接口
 
-def load_config_file(path, deep=True):
-    """读一个配置文件；deep=True 时顺带把 include 链也算出来。"""
+def load_config_file(path, deep=True, roots=None):
+    """读一个配置文件；deep=True 时顺带把 include 链也算出来。
+
+    `roots` 给定时，include 链每一跳都限制在根集合内（issue #34）。
+    """
     p = Path(path)
     tf = textio.read(p)
     if tf is None:
@@ -390,16 +458,19 @@ def load_config_file(path, deep=True):
         "newline": tf.newline,
     })
     if deep:
-        chain = effective_config(p)
+        chain = effective_config(p, roots=roots)
         data["chain"] = {
             "files": chain["files"],
             "sources": chain["sources"],
             "effective_count": len(chain["values"]),
             "profiles": chain["profiles"],
+            # issue #53：include 链里出现的「未加引号 #」也要随 chain 带出去
+            "hash_keys": chain["hash_keys"],
         }
         data["warnings"] = list(chain["warnings"])
     else:
-        data["chain"] = {"files": [], "sources": {}, "effective_count": 0, "profiles": []}
+        data["chain"] = {"files": [], "sources": {}, "effective_count": 0,
+                         "profiles": [], "hash_keys": []}
         data["warnings"] = []
     if tf.lossy:
         data["warnings"].append(

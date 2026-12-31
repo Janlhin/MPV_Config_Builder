@@ -28,6 +28,7 @@ mpv_doc-CN（GPL-3.0）。GPL-3.0 具传染性 —— 分发这份衍生数据�
 | 内容 | 体量 | 来源 | 许可 |
 |---|---|---|---|
 | 中文选项说明 | 727 条 | mpv_doc-CN（mpv 官方手册中文翻译，hooke007 维护） | **GPL-3.0** |
+| 英文选项说明（`en_desc`） | 802 条（162 条受 600 字符上限截断） | mpv 官方 `DOCS/man/options.rst`（`meta.source_en`） | mpv 项目许可（GPL-2.0+ / LGPL-2.1+） |
 | 选项表（键名 / 类型 / 范围 / 默认值） | 829 条（界面可用 813 条） | 原版 mpv 的 `mpv --list-options` 输出 | mpv 项目许可 |
 | 内置默认键位 | 209 条 | 原版 mpv 的 `input-bindings` 导出 | mpv 项目许可 |
 | mpv 命令 | 86 条 | 原版 mpv 的 `--input-cmdlist` | mpv 项目许可 |

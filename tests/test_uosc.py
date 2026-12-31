@@ -234,6 +234,9 @@ class TestCreateApi(unittest.TestCase):
         tmp = tempfile.mkdtemp(prefix="mpvcb-uosc-api-")
         before = load_settings() or {}
         self.addCleanup(save_settings, before)
+        # 新安全契约：目标须由显式选择动作登记，不能靠请求参数自动加入白名单
+        server._trust_target(tmp)
+        self.addCleanup(server._TRUSTED_TARGETS.discard, str(Path(tmp).resolve()))
 
         read = server.api_uosc({"target": tmp})
         self.assertFalse(read["ok"])

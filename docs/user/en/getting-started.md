@@ -214,7 +214,7 @@ After making changes, restart mpv, then press `i`/`2` to compare the Render Time
 |---|---|---|
 | I don't want to understand those parameters at all | **Basic Mode** | Ask 4 questions to directly generate a set of configurations |
 | Want to adjust but are afraid of messing it up | **Advanced Mode** | 6 preset sets + 9 one-click combinations; tick to preview; an invalid value is blocked immediately with a red box, and **the wrong value is never written** |
-| Want to go all the way | **The Complete Edition** | All 829 mpv options are included, with Chinese descriptions, types, default values, and value ranges |
+| Want to go all the way | **The Complete Edition** | All 813 config-writable options are included (829 raw entries, minus 16 command-line-only items), with Chinese descriptions, types, default values, and value ranges |
 | Just want to check if there's anything wrong with the current configuration | **Configuration Health Check** | Drag a `mpv.conf` file in: encoding, include chains, profiles, unknown options, duplicates, and compatibility conflicts—all listed at once |
 | Want to do "Frame Interpolation + Super-Resolution" together | **Advanced Mode → Frame Interpolation Script → Multi-Script Fusion** | Synthesize a `.vpy` by following "Deinterlace → Denoise → Super-Resolution → Frame Interpolation"; the original script remains unchanged, and perform a syntax check before generation |
 | Want to write it from scratch yourself | **Hell Mode** | A text box, no restrictions; a `.bak` file is still saved before writing |

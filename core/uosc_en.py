@@ -115,7 +115,8 @@ def localize(data):
     `zh` 字段原样保留，旧页面还在用。
     """
     from .i18n import get_lang
-    en = get_lang() == "en"
+    # de → en → zh：德语没有单独 uosc 词典时回退英文，绝不漏中文（#58）
+    en = get_lang() in ("en", "de")
     for g in data.get("groups") or []:
         if g["id"] == "unknown":
             g["label"] = "Keys not in this tool's list" if en else _plain(g["name"])

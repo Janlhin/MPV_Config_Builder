@@ -256,7 +256,7 @@ Top-level directories and what they are for (declared here because the gate
 compares this list with what actually exists):
 
 ```
-core/          UI-agnostic logic (29 modules)
+core/          UI-agnostic logic (31 modules)
 webui/         web UI
   server.py      local server + JSON API (50 endpoints, stdlib only)
   api.py         transport-agnostic dispatch (shared by HTTP and stdio)
@@ -265,7 +265,7 @@ webui/         web UI
   src/scss/       SCSS sources and shared colour/spacing/type tokens
   package.json    dev-only TypeScript / Sass toolchain (package-lock.json)
   tsconfig.json   strict tsc config: emits into static/
-  static/        9 pages; JS/CSS here are build outputs, still shipped as-is
+  static/        10 pages (9 legacy + goal-first app.html); JS/CSS here are build outputs, still shipped as-is
 tauri/         Tauri shell (Rust + system WebView2; no installer yet — see packaging doc)
   src-tauri/     Rust side: spawns the backend over stdio, injects the same __MPVCB_INVOKE__,
                  loads webui/static directly (no second copy); `cargo build` then run the exe

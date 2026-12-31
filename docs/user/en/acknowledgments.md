@@ -38,7 +38,7 @@ This section must make it clear: this tool includes some **third-party text cont
 | 86 mpv commands | **Original mpv** (`mpv --input-cmdlist`) | mpv project license | `data/mpv_commands.json` |
 
 > **Key point**: The 727 Chinese descriptions in `data/mpv_options_zh.json` are **derivative data** from the official Chinese version of the mpv manual.
-> The file itself also states: `"license_note": "The Chinese descriptions are from mpv_doc-CN, GPL-3.0; this file is its derivative data."`
+> The file's own `meta.license_note` (in Chinese) states: 「中文说明来自 mpv_doc-CN，GPL-3.0；本文件是其衍生数据。英文说明来自 mpv 官方手册（GPL-2.0+/LGPL-2.1+）」 — i.e. the Chinese descriptions come from mpv_doc-CN (GPL-3.0), the file is derivative data, and the English descriptions come from the official mpv manual (GPL-2.0+ / LGPL-2.1+).
 > **It is distributed along with the repository/installation package**, so it is not "mere citation" but "redistribution of GPL-3.0 content."
 > When packaging for release, the full text of the GPL-3.0 license must be included, and the attribution statement above must be preserved.
 
@@ -69,8 +69,9 @@ This section must make it clear: this tool includes some **third-party text cont
 
 ### 🧰 Technology and Tools
 
-- **Python** (<https://www.python.org/>) and **Tkinter** — for the current interface implementation
-- **PyInstaller**, **Inno Setup** — for packaging and installers
+- **Python** (<https://www.python.org/>) — backend core logic (standard library only)
+- **TypeScript / Sass**, **WebView2 / Tauri** (Rust) — the current web UI and desktop shell
+- **PyInstaller**, **NSIS** (`scripts/build_installer.ps1`) — backend packaging and installer
 - **7-Zip** — for decompression support
 - All the friends who provided ideas in Issues/discussions
 
@@ -107,7 +108,7 @@ When asked during public release, "What gives you the right to package other peo
 | **Built-in Code** | The project's own source code, UI text | Belongs to this project; **GPL-3.0** (see next section) |
 | **Built-in Data ①** | **Chinese portion** of parameter descriptions (727 entries), preset combination text | **From mpv_doc-CN, GPL-3.0, distributed with the package** — see above |
 | **Built-in Data ②** | Option table structure (key name/type/range/default value), key binding table, command table, shader names and official paths | Organized from exported data of the original mpv; paths are for reference only and do not include file contents |
-| **External Links** | 24 links on the "Resources / Downloads" page (**currently only in the old Tkinter UI**) | Redirect only; no caching or proxying |
+| **External Links** | Official project and release links on the "Download Center" page (the old 24-link "Resources / Downloads" page is retired) | Redirect only; no caching or proxying |
 | **Download Functionality** | Direct links for shaders (Anime4K / FSRCNNX / RAVU), official releases of mpv-lazy | Downloaded from official addresses at runtime; **not distributed with the program** |
 | **Third-Party Runtime** | Python standard library | Distributed with the packaged product, subject to the PSF license |
 

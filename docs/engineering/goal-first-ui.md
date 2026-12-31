@@ -99,14 +99,15 @@ changes:
 - `body[data-shell="app"]` makes `api.js` install only the Tauri window
   controls and theme — no old top nav, status bar or global search.
 - All text goes through `I18N.t('app.*')`; zh/en tables are in `i18n.js`,
-  German in `i18n-de.js` (load order documented in `engineering/i18n.md`).
+  German in `i18n-de.js` (load order documented in [`i18n.md`](i18n.md)).
   Option-group names from the database are mapped through `app.grp.*`.
 - No emoji in this page; icons are inline stroke SVG.
 - `app.scss` and `style.scss` share `webui/src/scss/_tokens.scss` (colour,
   spacing, typography, one dark/light source); the emitted `app.css` and
   `style.css` stay independent at runtime, so old pages are unaffected.
 - `api.ts` / `state.ts` / `app.ts` compile to the classic-script filenames in
-  `webui/static/`; `.d.ts` files under `webui/src/ts/types/` declare I18N keys,
+  `webui/static/`; `.d.ts` files under `webui/src/ts/types/` (notably
+  [`i18n-keys.d.ts`](../../webui/src/ts/types/i18n-keys.d.ts)) declare I18N keys,
   the API transport, the Tauri invoke bridge and DOM hooks.
 
 ## Folder picker

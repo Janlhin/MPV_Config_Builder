@@ -147,9 +147,9 @@ function renderSidebar() {
     if (s.id === 'shader') n = APP.shaders.length || '';
     else if (s.id === 'memc') n = APP.memc ? '1' : '';
     else if (s.id.startsWith('g:')) n = (s.items || []).filter(x => isOn(x.key)).length || '';
-    return `<div class="side-item${s.id === cur ? ' active' : ''}" data-sec="${esc(s.id)}">
+    return `<button type="button" class="side-item${s.id === cur ? ' active' : ''}"${s.id === cur ? ' aria-current="true"' : ''} data-sec="${esc(s.id)}">
       <span class="ico">${s.icon}</span>${esc(secName(s))}
-      ${n ? `<span class="count">${n}</span>` : ''}</div>`;
+      ${n ? `<span class="count">${n}</span>` : ''}</button>`;
   }).join('');
   document.getElementById('sidebar').onclick = e => {
     const el = e.target.closest('.side-item');
@@ -159,6 +159,8 @@ function renderSidebar() {
     // （以前只有 #combo= 会被读，分区锚点点了地址栏不变，链接发出去还是首页）
     try { history.replaceState(null, '', '#' + encodeURIComponent(cur)); } catch (_e) {}
     render();
+    // 侧栏整块重画，键盘焦点会丢：还给刚选中的那一项
+    document.querySelector('.side-item.active').focus({ preventScroll: true });
     flashPanes();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -327,9 +329,9 @@ const PANES = {
       <h2>${I18N.t('adv.dlH2')}</h2>
       <p class="note">${I18N.t('adv.dlNote')}</p>
       <div class="quick" style="margin-top:10px">
-        <a class="btn" target="_blank" href="https://github.com/hooke007/mpv_PlayKit/releases">${I18N.t('adv.linkLazy')}</a>
-        <a class="btn" target="_blank" href="https://github.com/stax76/mpv.net/releases">${I18N.t('adv.linkMpvNet')}</a>
-        <a class="btn" target="_blank" href="https://hooke007.github.io/unofficial/mpv_shaders.html">${I18N.t('adv.linkShaders')}</a>
+        <a class="btn" target="_blank" rel="noopener" href="https://github.com/hooke007/mpv_PlayKit/releases">${I18N.t('adv.linkLazy')}</a>
+        <a class="btn" target="_blank" rel="noopener" href="https://github.com/stax76/mpv.net/releases">${I18N.t('adv.linkMpvNet')}</a>
+        <a class="btn" target="_blank" rel="noopener" href="https://hooke007.github.io/unofficial/mpv_shaders.html">${I18N.t('adv.linkShaders')}</a>
       </div>
     </div>`,
 
@@ -602,6 +604,8 @@ async function renderPresets() {
   const box = document.getElementById('presetBtns');
   if (!box) return;
   const ps = await API.presets();
+  // 静态模式下 API.presets() 返回 {ok:false, static:true} 而非数组，直接 .map 会崩溃（issue #63）
+  if (!Array.isArray(ps)) { box.textContent = I18N.t('static.mode'); return; }
   box.innerHTML = ps.map((p, i) =>
     `<button class="btn" data-i="${i}" title="${esc(p.note)}">${p.content === '动画' ? '🌸' : '🎥'} ${esc(p.prefer)}</button>`).join('');
   box.onclick = async e => {
@@ -756,11 +760,12 @@ function restoreHandoff() {
 
 async function boot() {
   loadLocal();
-  // 分区锚点：advanced.html#g:字幕明细 → 直接打开那一区
-  const hash = decodeURIComponent(location.hash.replace(/^#/, ''));
+  // 分区锚点：advanced.html#g:字幕明细 → 直接打开那一区；畸形百分号编码不许击穿 boot（issue #63）
+  let hash = location.hash.replace(/^#/, '');
+  try { hash = decodeURIComponent(hash); } catch (e) { /* 保留原始片段 */ }
   if (hash && !hash.startsWith('combo=')) cur = hash;
   const [s] = await Promise.all([API.status(), loadOptions()]);
-  document.getElementById('ver').textContent = 'v' + s.version;
+  document.getElementById('ver').textContent = s && s.version ? 'v' + s.version : '';
   if (!APP.target && s.lazy_pc) APP.target = s.lazy_pc;
   const tl = document.getElementById('targetLabel');
   tl.textContent = APP.target ? shortPath(APP.target) : '未设置';
@@ -783,6 +788,9 @@ async function boot() {
   // 而快捷键映射表（api.js HOTKEY_PRIMARY）正指向它。与其共用的预览卡按钮同一动作。
   const at = document.getElementById('applyTop');
   if (at) at.onclick = () => applyConfig(at);
+  // 顶栏目标目录「更改」：复用 api.js 的目录选择入口（issue #46）
+  const pd = document.getElementById('pickDir');
+  if (pd) pd.onclick = () => promptTarget();
   document.getElementById('writeSeg').onclick = e => {
     const b = e.target.closest('button');
     if (b) setWriteMode(b.dataset.v);

@@ -381,5 +381,162 @@ class ClickOrderTest(unittest.TestCase):
         self.assertGreater(checked, 0, "抽查的选项一个都没进界面？")
 
 
+class ComboBehaviorTest(unittest.TestCase):
+    """#66：真正**执行** state.js 的 combo 代码，而不是静态读源码字符串。
+
+    旧版 `test_pick_dispatches_input_event` / `test_pick_uses_the_clicked_item_value`
+    只断言 `comboPick` 源码里出现 `dispatchEvent` / `input.value = v` ——
+    把 `comboPick(v)` 首行改成 `return;` 32 项静态测试照样全绿（同源假通过）。
+    这里用 Node（若可用；开发依赖，非运行时依赖）在最小 DOM 桩上跑真实的
+    `openCombo` → 点击候选 → `comboPick`，断言值、事件、勾选、面板关闭等真实行为。
+    """
+
+    HARNESS = r"""
+const fs = require('fs');
+const src = fs.readFileSync(process.argv[2], 'utf8');
+const start = src.indexOf('var comboPop = null;');
+const end = src.indexOf('/* ---------------- 字幕实时预览', start);
+if (start < 0 || end < 0) { console.log(JSON.stringify({error: 'combo block not found'})); process.exit(2); }
+const code = src.slice(start, end);
+
+class ClassList {
+  constructor(){ this.s = new Set(); }
+  add(...c){ c.forEach(x => this.s.add(x)); }
+  remove(...c){ c.forEach(x => this.s.delete(x)); }
+  toggle(c, on){ if (on === undefined) on = !this.s.has(c); on ? this.s.add(c) : this.s.delete(c); }
+  contains(c){ return this.s.has(c); }
+}
+class El {
+  constructor(tag){
+    this.tagName = String(tag).toUpperCase();
+    this.className = ''; this.textContent = ''; this.title = '';
+    this.dataset = {}; this.style = {}; this.children = []; this.parent = null;
+    this.listeners = {}; this.classList = new ClassList();
+    this.checked = false; this.value = ''; this.scrollHeight = 100;
+    this._options = []; this.disabled = false;
+  }
+  appendChild(e){ e.parent = this; this.children.push(e); return e; }
+  remove(){ if (this.parent) this.parent.children = this.parent.children.filter(x => x !== this); this.parent = null; }
+  addEventListener(t, f){ (this.listeners[t] || (this.listeners[t] = [])).push(f); }
+  removeEventListener(t, f){ this.listeners[t] = (this.listeners[t] || []).filter(x => x !== f); }
+  contains(el){ let p = el; while (p) { if (p === this) return true; p = p.parent; } return false; }
+  getBoundingClientRect(){ return {left: 10, top: 10, right: 180, bottom: 40, width: 170, height: 30}; }
+  scrollIntoView(){}
+  closest(sel){ let p = this; while (p) { if (p._match && p._match(sel)) return p; p = p.parent; } return null; }
+  _match(sel){
+    if (sel.startsWith('[') && sel.endsWith(']')) {
+      const body = sel.slice(1, -1);
+      const eq = body.indexOf('=');
+      const key = (eq < 0 ? body : body.slice(0, eq)).replace(/^data-/, '');
+      const val = eq < 0 ? undefined : body.slice(eq + 1).replace(/^['"]|['"]$/g, '');
+      return this.dataset[key] === val;
+    }
+    const parts = sel.split('.').filter(Boolean);
+    if (parts.length && sel.startsWith('.')) {
+      const names = new Set([...String(this.className || '').split(/\s+/), ...this.classList.s]);
+      return parts.every(c => names.has(c));
+    }
+    return this.tagName === sel.toUpperCase();
+  }
+  querySelectorAll(sel){ const out = []; const walk = n => { for (const c of n.children) { if (c._match(sel)) out.push(c); walk(c); } }; walk(this); return out; }
+  querySelector(sel){ return this.querySelectorAll(sel)[0] || null; }
+  dispatchEvent(ev){
+    const path = []; let p = this; while (p) { path.unshift(p); p = p.parent; }
+    ev.target = ev.target || this;
+    for (const n of path) { if (ev._stopped) break; for (const f of (n.listeners['cap:' + ev.type] || []).slice()) f.call(n, ev); }
+    if (!ev._stopped) for (const n of path.slice().reverse()) { if (ev._stopped) break; for (const f of (n.listeners[ev.type] || []).slice()) f.call(n, ev); }
+    return !ev.defaultPrevented;
+  }
+}
+class Event {
+  constructor(type, opts){ this.type = type; this.bubbles = !!(opts && opts.bubbles); this.defaultPrevented = false; }
+  preventDefault(){ this.defaultPrevented = true; }
+  stopPropagation(){ this._stopped = true; }
+}
+const document = new El('#document');
+document.readyState = 'complete';
+document.body = new El('body'); document.body.parent = document;
+document._comboWired = false;
+document.createElement = tag => new El(tag);
+const window = { innerHeight: 900, innerWidth: 1440, addEventListener(){}, removeEventListener(){} };
+const I18N = { t: k => k };
+eval(code);
+
+initCombo();
+const row = new El('div'); row.className = 'opt on';
+const box = new El('input'); box.dataset.role = 'check'; box.checked = false;
+const wrap = new El('div'); wrap.className = 'combo';
+const input = new El('input');
+input.dataset.role = 'value';
+input.dataset.options = JSON.stringify(['LXGW WenKai Lite', 'Noto Sans']);
+input._options = ['LXGW WenKai Lite', 'Noto Sans'];
+wrap.appendChild(input); row.appendChild(box); row.appendChild(wrap); document.body.appendChild(row);
+let inputEvents = 0, changeEvents = 0;
+document.addEventListener('input', () => { inputEvents++; }, true);
+document.addEventListener('change', () => { changeEvents++; }, true);
+function pickOnce() {
+  input.value = 'Wen';  // 用户输入的过滤词，绝不能被当成选中值写进去
+  openCombo(input);
+  const items = comboPop.querySelectorAll('.combo-item');
+  const picked = items.find(x => x.textContent === 'LXGW WenKai Lite');
+  picked.listeners.click[0]();  // 真实点击候选 → comboPick(s)
+  return items.length;
+}
+// 场景 1：未勾选的行 → 自动勾选并派发 change
+const itemsUnchecked = pickOnce();
+const unchecked = {
+  items: itemsUnchecked, value: input.value,
+  inputEvents, changeEvents,
+  checked: box.checked,
+  rowOn: row.classList.contains('on'),
+  comboClosed: comboPop === null,
+  noReopenLeft: !('_noReopen' in input)
+};
+// 场景 2：已勾选的行 → 直接派发 input 事件走 onOptEvent
+inputEvents = 0; changeEvents = 0;
+box.checked = true;
+const itemsChecked = pickOnce();
+console.log(JSON.stringify({unchecked, checked: {
+  items: itemsChecked, value: input.value,
+  inputEvents, changeEvents,
+  comboClosed: comboPop === null
+}}));
+"""
+
+    @classmethod
+    def setUpClass(cls):
+        import shutil
+        cls.node = shutil.which("node")
+        if not cls.node:
+            raise unittest.SkipTest("本机没有 Node.js，跳过真实 JS 行为断言")
+
+    def test_combo_pick_behaves_correctly_in_real_js(self):
+        import json
+        import subprocess
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = Path(tmp) / "combo_harness.js"
+            harness.write_text(self.HARNESS, encoding="utf-8", newline="\n")
+            p = subprocess.run([self.node, str(harness), str(STATIC / "state.js")],
+                               capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=30)
+        self.assertEqual(p.returncode, 0, f"harness 跑挂了：\n{p.stdout}\n{p.stderr}")
+        got = json.loads(p.stdout.strip().splitlines()[-1])
+        a, b = got["unchecked"], got["checked"]
+        self.assertEqual(a["items"], 1, a)   # 'Wen' 过滤后只剩这一条候选
+        for case in (a, b):
+            self.assertEqual(case["value"], "LXGW WenKai Lite",
+                             "comboPick 没把被点中的候选值写回输入框（#66 同源断言抓不到的回归）")
+            self.assertTrue(case["comboClosed"], "选完必须关闭面板，且不得被 input 重新弹出")
+        self.assertEqual(a["inputEvents"], 0, "未勾选时走 change，不该派发 input")
+        self.assertEqual(a["changeEvents"], 1, "未勾选行应派发一次 change 自动勾选")
+        self.assertTrue(a["checked"], "未勾选行点候选后应自动勾选")
+        self.assertTrue(a["rowOn"], "行应处于已勾选态")
+        self.assertTrue(a["noReopenLeft"], "_noReopen 应在 finally 里清掉")
+        self.assertEqual(b["inputEvents"], 1, "已勾选行必须派发一次 input 事件走 onOptEvent")
+        self.assertEqual(b["changeEvents"], 0, "已勾选行不该派发 change")
+
+
 if __name__ == "__main__":
     unittest.main()

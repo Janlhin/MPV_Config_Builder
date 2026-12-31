@@ -85,6 +85,10 @@ def _bad(rid, detail, status=400):
     return {"id": rid, "ok": False, "status": status, "error": detail}
 
 
+# #68：JSONL 单行长度与 HTTP 侧 MAX_BODY 对齐（4MB），防止超大行拖垮解析
+MAX_LINE_BYTES = 4 * 1024 * 1024
+
+
 def handle_line(line):
     """处理一行，返回要写回去的 dict；空行返回 None（不产生响应）。
 
@@ -94,10 +98,13 @@ def handle_line(line):
     raw = (line or "").strip()
     if not raw:
         return None                                          # FR-7
+    if len(raw.encode("utf-8")) > MAX_LINE_BYTES:
+        return _bad(None, f"请求行超过 {MAX_LINE_BYTES // (1 << 20)} MB 上限", 413)
 
     try:
         msg = json.loads(raw)
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:
+        # 深嵌套 JSON 会抛 RecursionError（不是 ValueError），漏捕会杀掉后端进程（#61）
         return _bad(None, f"不是合法 JSON：{e}")              # FR-6
 
     if not isinstance(msg, dict):
@@ -112,7 +119,13 @@ def handle_line(line):
         return _bad(rid, "请求缺少 path")
 
     full = normalize(path)
-    method = (msg.get("method") or "").upper() or infer_method(full)
+    raw_method = msg.get("method")
+    if raw_method is None:
+        method = infer_method(full)
+    elif not isinstance(raw_method, str):
+        return _bad(rid, "method 必须是字符串")
+    else:
+        method = raw_method.strip().upper() or infer_method(full)
     query = msg.get("query") or {}
     if not isinstance(query, dict):
         return _bad(rid, "query 必须是一个 JSON 对象")
@@ -176,7 +189,10 @@ def serve(stdin=None, stdout=None, stderr=None):
             pass
 
     for line in stdin:
-        out = handle_line(line)
+        try:
+            out = handle_line(line)
+        except Exception as e:                # 坏帧绝不能毒害后续请求 / 杀掉后端（#61）
+            out = _bad(None, f"处理请求失败：{type(e).__name__}: {e}", 500)
         if out is None:
             continue
         stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
@@ -184,4 +200,4 @@ def serve(stdin=None, stdout=None, stderr=None):
     return 0
 
 
-__all__ = ["serve", "handle_line", "normalize", "infer_method"]
+__all__ = ["serve", "handle_line", "normalize", "infer_method", "MAX_LINE_BYTES"]

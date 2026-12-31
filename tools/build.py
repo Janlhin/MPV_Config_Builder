@@ -73,7 +73,7 @@ def cmd_options_db():
 # --------------------------------------------------------------------------
 # keybindings
 # --------------------------------------------------------------------------
-def cmd_keybindings():
+def cmd_keybindings(argv=None, data_dir=None):
     r"""生成按键绑定数据库（data/mpv_keybindings.json + data/mpv_commands.json）。
 
     数据不是抄来的，是**从你自己这份 mpv 里问出来的**：
@@ -113,7 +113,10 @@ def cmd_keybindings():
             return ""
 
     def dump_bindings(mpv, timeout=40):
-        """跑一次 mpv，把 input-bindings 导出成 JSON。"""
+        """跑一次 mpv，把 input-bindings 导出成 JSON；失败返回 None（不返回空字典）。
+
+        #50：旧版失败返回 `{}`，调用方据此把真实的 209 条绑定写成 0 条。
+        """
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "bindings.json"
             env = dict(os.environ, MPV_KEYS_OUT=str(out))
@@ -124,13 +127,22 @@ def cmd_keybindings():
                                capture_output=True, text=True, encoding="utf-8", errors="replace")
             except subprocess.TimeoutExpired:
                 print("mpv 没有在超时前退出（脚本没跑起来？）")
+                return None
             except OSError as e:
                 print(f"起不了 mpv：{e}")
-                return {}
+                return None
             if not out.is_file():
-                print("mpv 没写出绑定文件")
-                return {}
-            return json.loads(out.read_text(encoding="utf-8"))
+                print("mpv 没写出绑定文件（Lua 属性读取失败或路径不对？）")
+                return None
+            try:
+                data = json.loads(out.read_text(encoding="utf-8"))
+            except (ValueError, OSError) as e:
+                print(f"绑定文件读不了：{e}")
+                return None
+            if not isinstance(data, dict) or not data.get("bindings"):
+                print("绑定文件里没有 input-bindings 数据")
+                return None
+            return data
 
     CMD_LINE = re.compile(r"^(?P<name>[a-z0-9\-]+)\s+(?P<sig>.*?)\s{2,}(?P<desc>.*)$")
 
@@ -141,7 +153,7 @@ def cmd_keybindings():
                                  timeout=30, encoding="utf-8", errors="replace")
         except (OSError, subprocess.SubprocessError) as e:
             print(f"拿命令表失败：{e}")
-            return []
+            return None
         cmds = []
         for line in (out.stdout or "").splitlines():
             if not line.strip():
@@ -155,7 +167,8 @@ def cmd_keybindings():
                 if parts:
                     cmds.append({"name": parts[0], "sig": " ".join(parts[1:]).strip(), "desc": ""})
         # 去掉表头（如果有）
-        return [c for c in cmds if c["name"] not in ("name", "命令")]
+        cmds = [c for c in cmds if c["name"] not in ("name", "命令")]
+        return cmds or None
 
     SECTION_LABEL = {
         "default": "mpv 内置",
@@ -167,7 +180,9 @@ def cmd_keybindings():
         "showhide_wc": "显示/隐藏",
     }
 
-    mpv = find_mpv(sys.argv[1] if len(sys.argv) > 1 else None)
+    DATA = Path(data_dir).resolve() if data_dir is not None else DATA
+    argv = list(sys.argv[1:] if argv is None else argv)
+    mpv = find_mpv(argv[0] if argv else None)
     if not mpv:
         print("找不到 mpv（可以传一个路径：py -3 tools/build.py keybindings <mpv 路径>）")
         return 1
@@ -176,6 +191,9 @@ def cmd_keybindings():
     print("版本：", version)
 
     raw = dump_bindings(mpv)
+    if raw is None:
+        print("探测绑定失败：不写盘，保留原有数据库（#50）")
+        return 1
     bindings = []
     for b in raw.get("bindings") or []:
         key = (b.get("key") or "").strip()
@@ -195,8 +213,16 @@ def cmd_keybindings():
     bindings.sort(key=lambda x: (x["section"] != "default", x["label"], x["key"]))
 
     cmds = parse_cmdlist(mpv)
+    # #50：两份数据都非空才允许写盘；任何一侧探测失败都不许清空真实数据库。
+    if not bindings or not cmds:
+        print(f"探测结果不完整（绑定 {len(bindings)} 条 / 命令 {len(cmds) if cmds else 0} 条）："
+              "不写盘，保留原有数据库（#50）")
+        return 1
+
+    from core.textio import write_atomic  # noqa: E402
     DATA.mkdir(exist_ok=True)
-    (DATA / "mpv_keybindings.json").write_text(json.dumps({
+    # write_atomic 保证 LF（无 CRLF）且原子替换，失败不留 .tmp
+    write_atomic(DATA / "mpv_keybindings.json", json.dumps({
         "meta": {
             "source": "mpv --no-config --idle --script=_dump_bindings.lua（读 input-bindings 属性）",
             "mpv": version,
@@ -204,11 +230,11 @@ def cmd_keybindings():
             "sections": sorted({b["section"] for b in bindings}),
         },
         "bindings": bindings,
-    }, ensure_ascii=False, indent=2), encoding="utf-8")
-    (DATA / "mpv_commands.json").write_text(json.dumps({
+    }, ensure_ascii=False, indent=2) + "\n")
+    write_atomic(DATA / "mpv_commands.json", json.dumps({
         "meta": {"source": "mpv --input-cmdlist", "mpv": version, "count": len(cmds)},
         "commands": cmds,
-    }, ensure_ascii=False, indent=2), encoding="utf-8")
+    }, ensure_ascii=False, indent=2) + "\n")
 
     print(f"内置绑定 {len(bindings)} 条 / 命令 {len(cmds)} 条")
     print(f"已写入 {DATA / 'mpv_keybindings.json'}")

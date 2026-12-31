@@ -96,7 +96,7 @@ a {
   color: var(--accent-text);
 }
 
-button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible {
   outline: 2px solid var(--accent-text);
   outline-offset: 2px;
 }
@@ -1407,6 +1407,36 @@ kbd {
   background: rgba(127, 127, 127, 0.18);
   color: inherit;
   font-weight: 600;
+  cursor: pointer;
+}
+
+/* 后端离线横幅（api.js showOffline 注入；app.html 也启用了后端巡检，issue #45） */
+.offline-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--bad-bg);
+  border-bottom: 1px solid var(--bad);
+  color: var(--bad);
+  font-size: 13px;
+}
+
+.offline-banner .ob-text {
+  flex: 1;
+}
+
+.offline-banner .ob-retry {
+  padding: 4px 12px;
+  border: 1px solid var(--bad);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
   cursor: pointer;
 }
 

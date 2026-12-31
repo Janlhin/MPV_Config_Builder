@@ -55,11 +55,21 @@
       .filter((p) => !known.has(p.toLowerCase())).map((p) => ({ name: base(p), path: p }));
   }
 
-  async function pickFolder() {                // 同开始页的「浏览…」：后端线程开对话框，这里轮询
-    let r = await API.pickDir({ start: true, initial: S.target });
-    while (r && r.ok && !r.done) r = await API.pickDir();
-    if (!r || !r.ok) { A.toast((r && r.detail) || L('error'), { err: true }); return ''; }
-    return r.path || '';
+  async function pickFolder() {                // 同开始页的「浏览…」：后端线程开对话框，有上限轮询
+    let r;
+    try {
+      r = await API.pickDir({ start: true, initial: S.target });
+      for (let i = 0; r && r.ok && !r.done && i < 120; i++) {
+        await new Promise((res) => setTimeout(res, 300));
+        r = await API.pickDir();
+      }
+      if (r && r.ok && !r.done) { A.toast(L('start.bad'), { err: true }); return ''; }
+      if (!r || !r.ok) { A.toast((r && r.detail) || L('error'), { err: true }); return ''; }
+      return r.path || '';
+    } catch (e) {
+      A.toast((e && e.message) || L('error'), { err: true });
+      return '';
+    }
   }
 
   function download(name, text) {             // 走浏览器下载，不往任意路径写盘（同旧版）

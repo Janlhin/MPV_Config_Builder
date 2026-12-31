@@ -10,6 +10,9 @@ from webui import server
 class TestUndoAfterWrite(unittest.TestCase):
     def test_apply_reports_backup_and_restore_roundtrips(self):
         with tempfile.TemporaryDirectory() as d:
+            # 新安全契约：目标须由显式选择动作登记，不能靠请求参数自动加入白名单
+            server._trust_target(d)
+            self.addCleanup(server._TRUSTED_TARGETS.discard, str(Path(d).resolve()))
             main = Path(d) / "mpv.conf"
             main.write_text("# 原始内容\n", encoding="utf-8")
             r = server.api_config_apply({

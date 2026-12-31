@@ -106,12 +106,22 @@
       ['dl.faq1', 'dl.faq2', 'dl.faq3'].map((k) => '<li>' + esc(L(k)) + '</li>').join('') + '</ul></details>';
   }
 
-  /** 进度轮询：下载是长任务，不卡界面；只重画本视图。 */
+  /** 进度轮询：下载是长任务，不卡界面；瞬时抖动有限重试，失败一定回调 onEnd（issue #62）。 */
   function poll(jid, onTick, onEnd, ms) {
+    let fails = 0;
     const tick = async () => {
-      const r = await API.get('/api/download/job?id=' + encodeURIComponent(jid));
-      if (!r || !r.ok) { onEnd({ state: 'error', detail: (r && r.detail) || L('dl.failed') }); return; }
-      if (r.job.state === 'running') { onTick(r.job); setTimeout(tick, ms); } else onEnd(r.job);
+      try {
+        const r = await API.get('/api/download/job?id=' + encodeURIComponent(jid));
+        if (!r || !r.ok) { onEnd({ state: 'error', detail: (r && r.detail) || L('dl.failed') }); return; }
+        fails = 0;
+        if (r.job.state === 'running') { onTick(r.job); setTimeout(tick, ms); } else onEnd(r.job);
+      } catch (e) {
+        fails++;
+        if (fails >= 3) {
+          const msg = (e && e.message) || L('dl.failed');
+          onEnd({ state: 'error', detail: T('api.connLost') + msg });
+        } else setTimeout(tick, ms);
+      }
     };
     setTimeout(tick, ms);
   }

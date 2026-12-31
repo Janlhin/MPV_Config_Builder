@@ -10,6 +10,8 @@
       "custom":  "自己写的 key=value 行（地狱模式 / 自定义层）",
     }
 """
+import re
+
 from .schema import NATIVE_OPTIONS, PARAMS, format_option_line, format_option_value
 from .i18n import T
 
@@ -90,10 +92,14 @@ def _shader_lines(state):
     追加/替换意图，还会让「先替换再追加」变成一次整表替换）。
     """
     lines = []
-    replace = [s for s in (state.get("shaders") or []) if str(s).strip()]
-    if replace:
-        lines.append(f"{SHADER_KEY} = " + format_option_value(SHADER_KEY, ";".join(replace)))
-    seen = {str(s).strip() for s in replace}
+    replace = [str(s).strip() for s in (state.get("shaders") or []) if str(s).strip()]
+    # 含 `;` 的合法 Windows 文件名不能塞进分号分隔的 glsl-shaders 列表
+    # （mpv 会把它拆成两个路径，issue #68 / R3-I9）；改用单值追加键每行一个。
+    list_replace = [s for s in replace if ";" not in s]
+    semi_replace = [s for s in replace if ";" in s]
+    if list_replace:
+        lines.append(f"{SHADER_KEY} = " + format_option_value(SHADER_KEY, ";".join(list_replace)))
+    seen = set(replace)
     appends = state.get("shader_appends") or []
     if isinstance(appends, dict):            # 兼容老的 {key: [paths]} 结构
         flat = []
@@ -102,6 +108,8 @@ def _shader_lines(state):
         appends = flat
     # 追加行：保持用户原来的键名（glsl-shader 是更常见的写法）
     key = _pick_append_key(state.get("shader_append_key"))
+    for s in semi_replace:
+        lines.append(f"{key} = " + format_option_value(key, s))
     for s in appends:
         s = str(s).strip()
         if s and s not in seen:              # 同一文件不必既替换又追加
@@ -159,6 +167,49 @@ def _annotate(text, key, note_style, with_hint=True):
     return [f"# {note}", text]
 
 
+def _normalize_mixed_state(state):
+    """把混在 values 里的 glsl-shaders / vf 归一到专用字段。
+
+    前端（app-shaders.js）与 loader 都可以把 shader / 补帧脚本放进 `values`，
+    而 `build_config_text` 又从 `state["shaders"]` / `state["memc"]` 输出同一类行；
+    两边同时给时曾输出两遍 `glsl-shaders` 与 `vf =`（issue #68 / R3-I9）。
+    这里统一收口到专用字段，保证每种键只由一处输出。
+    """
+    from .schema import extract_vapoursynth_path, split_mpv_list
+
+    values = dict(state.get("values") or {})
+    state = dict(state)
+
+    raw_shaders = values.pop("glsl-shaders", None)
+    if raw_shaders is not None and str(raw_shaders).strip():
+        shaders = [str(s).strip() for s in (state.get("shaders") or []) if str(s).strip()]
+        for path in split_mpv_list(raw_shaders):
+            if path and path not in shaders:
+                shaders.append(path)
+        state["shaders"] = shaders
+
+    raw_vf = values.pop("vf", None)
+    if raw_vf is not None and str(raw_vf).strip():
+        v = str(raw_vf).strip()
+        m = re.match(r"^(@[^:]*:)(.*)$", v.strip('"'))
+        label, body = (m.group(1), m.group(2)) if m else ("", v)
+        cur_memc = str(state.get("memc") or "").strip()
+        if "vapoursynth=" in body.lower():
+            path = extract_vapoursynth_path(body)
+            if path and not cur_memc:
+                state["memc"] = path
+                state["memc_label"] = state.get("memc_label") or label
+                state["memc_kind"] = state.get("memc_kind") or "vf"
+        elif not cur_memc:
+            filters = list(state.get("vf_filters") or [])
+            if v not in filters:
+                filters.append(v)
+            state["vf_filters"] = filters
+
+    state["values"] = values
+    return state
+
+
 def build_config_text(state, title=None, note="",
                       annotate=False, annotate_style="above", with_hint=True):
     """状态 → 配置文本（str）。
@@ -177,6 +228,7 @@ def build_config_text(state, title=None, note="",
         text = _fmt(key, value)
         return _annotate(text, key, style, with_hint) if annotate else [text]
 
+    state = _normalize_mixed_state(state)
     values = {k: v for k, v in (state.get("values") or {}).items() if str(v).strip()}
     custom = str(state.get("custom") or "").strip()
 
@@ -305,10 +357,9 @@ def full_check(state):
     冲突检测必须带上它们 —— 界面不认识 linear-upscaling，mpv 可认识。
 
     state.profiles 是配置里的 [小节]：小节里的选项只在条件满足时生效，
-    但**它们就是用户实际在用的画面参数**。以前完全不参与冲突检测，于是
-    `[Anime4K] scale=ewa_lanczossharp` + 全局 `interpolation=yes` 会报"无冲突"，
-    而用户看到的正是那套参数打架的结果。这里把小节的值也并进去，
-    并在提示里注明来源，免得用户以为是全局设置有问题。
+    但**它们就是用户实际在用的画面参数**。按 mpv 手册，激活 profile 里的选项
+    会覆盖全局设置；以前把覆盖方向写反（全局压过小节），导致真实冲突漏报。
+    这里让小节的值覆盖全局，并在触发的提示里注明来自哪个 profile。
     """
     from .conflicts import conflicts_as_issues, detect_conflicts
 
@@ -323,30 +374,42 @@ def full_check(state):
     merged = dict(state.get("other") or {})
     merged.update({k: v for k, v in (state.get("values") or {}).items() if v is not None})
 
-    # 小节里的值：只补「全局没设」的键，全局设了就按 mpv 的规则以全局为准来判断
-    profile_values = {}
+    # issue #42：mpv 手册原文「The options declared as part of profiles override
+    # global default settings, but only take effect when the profile is active」——
+    # 覆盖方向是 **profile 盖过全局**，不是全局盖过 profile。这里把所有小节视为
+    # 可能激活，按出现顺序后写覆盖先写，并记录来源供提示标注。
+    profile_sources = {}
     for prof in state.get("profiles") or []:
+        pname = prof.get("name") or "未命名 profile"
         for key, value in (prof.get("values") or {}).items():
-            if str(value).strip() and key not in merged:
-                profile_values.setdefault(key, value)
-    for key, value in profile_values.items():
-        merged[key] = value
+            if str(value).strip():
+                merged[key] = value
+                profile_sources[key] = pname
 
-    # shader / 补帧：小节里的也算上（它们同样会被 mpv 应用）
+    # shader / 补帧：小节里的同样会被 mpv 应用，方向也是 profile 覆盖全局
     shaders = list(state.get("shaders") or [])
     for prof in state.get("profiles") or []:
+        replace = [s for s in (prof.get("shaders_replace") or []) if s]
+        if replace:
+            shaders = list(replace)       # glsl-shaders 是整表替换
         for s in prof.get("shaders") or []:
             if s and s not in shaders:
                 shaders.append(s)
     memc = str(state.get("memc") or "")
-    if not memc:
-        for prof in state.get("profiles") or []:
-            if prof.get("memc"):
-                memc = prof["memc"]
-                break
+    for prof in state.get("profiles") or []:
+        if prof.get("memc"):
+            memc = prof["memc"]
 
     conflicts = detect_conflicts(merged, shaders, memc)
-    issues += conflicts_as_issues(conflicts)
+    conflict_issues = conflicts_as_issues(conflicts)
+    for idx, c in enumerate(conflicts):
+        sources = sorted({profile_sources[k] for k in (c.get("keys") or [])
+                          if k in profile_sources})
+        if sources:
+            level, msg = conflict_issues[idx]
+            conflict_issues[idx] = (level, msg +
+                                    f"（由 profile「{'、'.join(sources)}」覆盖全局后触发）")
+    issues += conflict_issues
     return issues, conflicts
 
 

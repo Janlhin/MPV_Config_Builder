@@ -23,13 +23,17 @@
 import json
 import os
 import shutil
+import time
 from datetime import datetime
 from pathlib import Path
 
 from . import textio
 from .i18n import T
-from .installer import download_file, verify_sha256
-from .net import build_url_candidates
+from .installer import (
+    default_mirror_mode, download_file, inside_root, safe_member_rel, verify_sha256,
+    _dirs_have_no_symlink,
+)
+from .net import build_url_candidates, ensure_http_url, http_open
 
 MANIFEST_NAME = "installed.json"
 
@@ -312,14 +316,20 @@ def archive_members(names, item):
         name = str(raw).replace("\\", "/")
         if name.endswith("/") or not name.strip():
             continue                              # 目录项
-        rel = name
+        # #36：strip 之前和之后都要归一化校验 —— 盘符（C:/、C:）、UNC、
+        # 绝对路径、`..`、NUL、NTFS ADS 一律拒，strip 不能把越界名洗白。
+        base_rel = safe_member_rel(name)
+        if base_rel is None:
+            dropped.append((name, "路径越界（含盘符 / UNC / 绝对路径 / ..）"))
+            continue
+        rel = base_rel
         if strip:
-            parts = name.split("/")
+            parts = rel.split("/")
             if len(parts) <= strip:
                 dropped.append((name, "去掉目录层级后就没有了"))
                 continue
             rel = "/".join(parts[strip:])
-        if rel.startswith("/") or ".." in rel.split("/"):
+        if safe_member_rel(rel) is None:
             dropped.append((name, "路径越界"))
             continue
         if keep and not _fnmatch_any(rel, keep):
@@ -336,16 +346,18 @@ def archive_members(names, item):
     return take, dropped
 
 
-def install_archive(target, item, mirror_mode="自动（直连 → 镜像）",
+def install_archive(target, item, mirror_mode=None,
                     overwrite=False, progress_cb=None, timeout=60):
-    """装一个 archive 型条目：下载 → 校验 → **按白名单解压** → 逐个就位。
+    """装一个 archive 型条目：下载 → 校验 → **按白名单解压** → 事务性就位。
 
     安全要点（每一条都对应一种真实的坑）：
       · 先解到**暂存目录**，检查通过才搬进目标 —— 不在目标目录里直接解压；
-      · 成员路径逐个查（`..`、绝对路径），zip slip 直接拒；
+      · 成员路径逐个归一化校验（盘符 / UNC / 绝对路径 / `..` / 符号链接），
+        zip slip 直接拒（#36）；
       · 默认拒绝可执行文件，要装得在条目里用 `allow_ext` 显式放行；
       · 文件数与总字节数设上限，防"压缩炸弹"；
-      · 就位前**先备份**同名旧文件；
+      · 就位前**先备份**同名旧文件；过程中任何一步失败都逆序回滚（#60），
+        不留半安装状态；
       · 每次落盘都记 sha256，卸载时用它判断"用户改过没有"。
     """
     import tempfile
@@ -353,7 +365,13 @@ def install_archive(target, item, mirror_mode="自动（直连 → 镜像）",
 
     target = Path(target)
     url = item["url"]
+    ensure_http_url(url)
     dest_rel = item.get("dest") or ""
+    if dest_rel and safe_member_rel(dest_rel) is None:
+        return {"ok": False, "detail": f"目标子目录越界：{dest_rel}"}
+    base = target / dest_rel if dest_rel else target
+    if not inside_root(target, base, allow_equal=True):
+        return {"ok": False, "detail": "目标子目录越出配置目录，拒绝安装"}
     take, dropped = ([], [])
     installed = []
     stage = Path(tempfile.mkdtemp(prefix="mpvcb-arc-"))
@@ -361,7 +379,7 @@ def install_archive(target, item, mirror_mode="自动（直连 → 镜像）",
     try:
         used = ""
         last_err = None
-        for prefix in build_url_candidates(url, mirror_mode):
+        for prefix in build_url_candidates(url, mirror_mode or default_mirror_mode()):
             full = (prefix + url) if prefix else url
             label = "直连" if not prefix else prefix.rstrip("/").replace("https://", "")
             try:
@@ -395,8 +413,14 @@ def install_archive(target, item, mirror_mode="自动（直连 → 镜像）",
             return {"ok": False, "detail": f"这不是一个能读的 zip：{e}"}
 
         with zf:
-            names = zf.namelist()
-            take, dropped = archive_members(names, item)
+            infos = zf.infolist()
+            # zip 里的符号链接成员一律拒（防止后续解包写出越界链接）
+            symlinks = [i.filename for i in infos
+                        if ((getattr(i, "external_attr", 0) >> 16) & 0o170000) == 0o120000]
+            take, dropped = archive_members([i.filename for i in infos], item)
+            for nm in symlinks:
+                dropped.append((nm, "符号链接成员"))
+            take = [(n, r) for n, r in take if n not in set(symlinks)]
             if not take:
                 return {"ok": False,
                         "detail": "压缩包里没有符合白名单的文件 —— "
@@ -410,37 +434,72 @@ def install_archive(target, item, mirror_mode="自动（直连 → 镜像）",
                 return {"ok": False,
                         "detail": f"解压后约 {total // (1 << 20)} MB，超过上限 "
                                   f"{ARCHIVE_MAX_BYTES // (1 << 20)} MB，拒绝解压"}
+            stage_x = (stage / "x").resolve()
+            seen = set()
             for i, (name, rel) in enumerate(take, 1):
-                out = stage / "x" / rel
+                if rel in seen:
+                    return {"ok": False, "detail": f"压缩包里有重复路径：{rel}"}
+                seen.add(rel)
+                out = (stage_x / rel).resolve()
+                if not inside_root(stage_x, out) or not _dirs_have_no_symlink(stage_x, out):
+                    return {"ok": False, "detail": f"成员路径越界：{name}"}
                 out.parent.mkdir(parents=True, exist_ok=True)
+                if not _dirs_have_no_symlink(stage_x, out):
+                    return {"ok": False, "detail": f"解压父目录包含符号链接：{name}"}
                 with zf.open(name) as src, open(out, "wb") as dst:
                     shutil.copyfileobj(src, dst)
                 if progress_cb and (i % 10 == 0 or i == len(take)):
                     progress_cb(i, len(take))
 
-        # ---- 就位：逐个搬，先备份同名旧文件 ----
-        base = target / dest_rel if dest_rel else target
-        # ⚠ 先探一遍"有没有会覆盖的"，除非用户勾了覆盖，否则整批不动 ——
-        # 装一半再停下来会留下一个半新半旧的状态，比不装还糟。
-        if not overwrite:
-            clash = [rel for _n, rel in take if (base / rel).exists()]
-            if clash:
-                return {"ok": False, "skipped": True,
-                        "detail": f"目标里已经有 {len(clash)} 个同名文件"
-                                  f"（例如 {clash[0]}），整批都没动 —— "
-                                  "想换新版请勾选覆盖",
-                        "clash": clash[:10]}
+        # ---- 就位：先查冲突，再逐个搬；中途失败逆序回滚（#60）----
+        root = target.resolve()
+        clash = [rel for _n, rel in take if (base / rel).exists()]
+        if clash and not overwrite:
+            return {"ok": False, "skipped": True,
+                    "detail": f"目标里已经有 {len(clash)} 个同名文件"
+                              f"（例如 {clash[0]}），整批都没动 —— "
+                              "想换新版请勾选覆盖",
+                    "clash": clash[:10]}
         backups = []
-        for _name, rel in take:
-            src = stage / "x" / rel
-            dst = base / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            if dst.is_file():
-                b = textio.backup(dst)
+        done = []                       # [(dst, backup_path, moved)]
+        created_dirs = []
+        try:
+            for _name, rel in take:
+                src = stage / "x" / rel
+                dst = base / rel
+                if not inside_root(root, dst) or not _dirs_have_no_symlink(root, dst):
+                    raise RuntimeError(f"目标路径越界：{rel}")
+                new_dirs = []
+                cur = dst.parent.resolve()
+                while cur != root and not cur.exists():
+                    new_dirs.append(cur)
+                    cur = cur.parent
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                created_dirs.extend(new_dirs)
+                b = textio.backup(dst) if dst.is_file() else None
                 if b:
-                    backups.append(str(b))
-            _move_atomic(src, dst)
-            installed.append({"rel": rel, "sha256": _file_sha(dst)})
+                    backups.append(b)
+                done.append((dst, b, False))
+                _move_atomic(src, dst)
+                done[-1] = (dst, b, True)
+                installed.append({"rel": rel, "sha256": _file_sha(dst)})
+        except Exception as e:                         # noqa: BLE001
+            for dst, b, moved in reversed(done):
+                try:
+                    if b and Path(b).is_file():
+                        _move_atomic(b, dst)
+                    elif moved and dst.is_file():
+                        dst.unlink()
+                except OSError:
+                    pass
+            for d in created_dirs:
+                try:
+                    if d.is_dir() and not any(d.iterdir()):
+                        d.rmdir()
+                except OSError:
+                    pass
+            return {"ok": False, "rolled_back": True,
+                    "detail": f"安装失败并已回滚：{e}"}
 
         detail = (f"已安装 {item['name']}：{len(installed)} 个文件 → "
                   f"{dest_rel or '.'}（线路：{used}）")
@@ -454,7 +513,8 @@ def install_archive(target, item, mirror_mode="自动（直连 → 镜像）",
                 "dest": dest_rel, "files": installed,
                 "skipped_members": [{"name": n, "why": w} for n, w in dropped[:40]],
                 "skipped_count": len(dropped),
-                "sha256": actual, "verified": verified, "backups": backups}
+                "sha256": actual, "verified": verified,
+                "backups": [str(b) for b in backups]}
     finally:
         shutil.rmtree(stage, ignore_errors=True)
 
@@ -698,7 +758,7 @@ def _move_atomic(src, dst):
         pass
 
 
-def install(target, item_id, mirror_mode="自动（直连 → 镜像）",
+def install(target, item_id, mirror_mode=None,
             overwrite=False, progress_cb=None, timeout=30):
     """下载并安装一个条目。返回 {ok, detail, ...}。
 
@@ -729,6 +789,8 @@ def install(target, item_id, mirror_mode="自动（直连 → 镜像）",
         return res
 
     dest = target / item["dest"]
+    if safe_member_rel(item["dest"]) is None or not inside_root(target, dest):
+        return {"ok": False, "detail": f"条目目标路径越界：{item['dest']}"}
     dest.parent.mkdir(parents=True, exist_ok=True)
     existed = dest.is_file()
     if existed and not overwrite:
@@ -740,7 +802,8 @@ def install(target, item_id, mirror_mode="自动（直连 → 镜像）",
     try:
         used = ""
         last_err = None
-        for prefix in build_url_candidates(item["url"], mirror_mode):
+        for prefix in build_url_candidates(
+                item["url"], mirror_mode or default_mirror_mode()):
             url = (prefix + item["url"]) if prefix else item["url"]
             label = "直连" if not prefix else prefix.rstrip("/").replace("https://", "")
             try:
@@ -798,13 +861,29 @@ def _uninstall_files(target, item_id, rec, files, force=False):
     规矩和单文件一样：**用户改过的不删**。改成"部分成功"也要说清楚 ——
     报一句"已卸载"然后偷偷留下三个文件，比直接报错还糟。
     """
+    root = Path(target).resolve()
     base = Path(rec.get("path") or target)
     if rec.get("dest"):
         base = Path(target) / rec["dest"]
+    # #36：清单里的 path/dest 可能是伪造的绝对路径或 `../`，越界则整批拒绝
+    if not isinstance(files, list) or not inside_root(root, base, allow_equal=True):
+        return {"ok": False, "detail": "安装记录指向受管配置目录之外，拒绝卸载",
+                "kept": [], "removed": []}
     kept, removed, backups = [], [], []
     for f in files:
+        if not isinstance(f, dict):
+            kept.append({"rel": "", "path": "", "why": "安装记录损坏"})
+            continue
         rel = f.get("rel") or ""
+        if safe_member_rel(rel) is None:
+            kept.append({"rel": rel, "path": "", "why": "路径越界（拒绝删除）"})
+            continue
         p = base / rel
+        # 逐个校验真实路径（含符号链接解析）仍在受管根内，才允许备份/删除
+        if (not inside_root(root, p) or p.is_symlink()
+                or not _dirs_have_no_symlink(root, p)):
+            kept.append({"rel": rel, "path": str(p), "why": "路径越界或符号链接（拒绝删除）"})
+            continue
         if not p.is_file():
             continue                              # 已经没了，算删掉了
         if not force:
@@ -821,12 +900,17 @@ def _uninstall_files(target, item_id, rec, files, force=False):
         except OSError as e:
             kept.append({"rel": rel, "path": str(p), "why": f"删不掉：{e}"})
 
-    # 顺手清理空目录（只删空的）
+    # 顺手清理空目录（只删空的，且必须在受管根内）
     # ⚠ 别指望它一定成功：删除前会给每个文件留 `.bak-时间戳` 备份，
     # 备份还在目录里，目录就**不是空的** —— 这是设计，不是 bug。
     # 想彻底清干净得让用户自己删备份。
-    for d in sorted({(base / f["rel"]).parent for f in files if f.get("rel")},
-                    key=lambda x: -len(x.parts)):
+    dirs = set()
+    for f in files:
+        if isinstance(f, dict) and f.get("rel") and safe_member_rel(f["rel"]):
+            d = (base / f["rel"]).parent
+            if inside_root(root, d, allow_equal=True):
+                dirs.add(d)
+    for d in sorted(dirs, key=lambda x: -len(x.parts)):
         try:
             if d.is_dir() and not any(d.iterdir()):
                 d.rmdir()
@@ -872,6 +956,13 @@ def uninstall(target, item_id, force=False):
     if path is None:
         return {"ok": False, "detail": "清单里没有这个条目的安装记录"}
 
+    # #36：单文件卸载同样必须锁在受管根内（清单 path 可能是绝对路径或 ../）
+    root = target.resolve()
+    if (not inside_root(root, path) or path.is_symlink()
+            or not _dirs_have_no_symlink(root, path)):
+        return {"ok": False, "detail": "安装记录指向受管配置目录之外（或符号链接），拒绝删除",
+                "path": str(path)}
+
     if not path.is_file():
         forget_install(item_id)
         return {"ok": True, "detail": f"{path.name} 已经不在了，只清掉了安装记录"}
@@ -897,29 +988,80 @@ def uninstall(target, item_id, force=False):
             "backup": str(backup) if backup else ""}
 
 
-def check_links(kind="", timeout=15):
+def _probe_url(url, timeout, deadline=None):
+    """HEAD 探测；上游不支持 HEAD（405 / 501）时退回 GET 只取响应头。
+
+    两种请求都**必须**走 `net.http_open` —— 全项目唯一的 HTTP 出口，
+    带协议白名单与 `_StrictRedirectHandler`（重定向也不许跳到 file:// 等）。
+    `deadline` 为单调时钟绝对时刻：HEAD 与 GET 降级共享同一剩余预算，
+    避免降级后预算翻倍（最坏 4×per）。返回 (status, Content-Length, method)。
+    """
+    import urllib.error
+
+    def budget():
+        if deadline is None:
+            return float(timeout)
+        return min(float(timeout), max(0.0, deadline - time.monotonic()))
+
+    try:
+        left = budget()
+        if left <= 0:
+            raise TimeoutError("probe deadline exhausted")
+        with http_open(url, method="HEAD", timeout=left) as resp:
+            return resp.status, resp.headers.get("Content-Length"), "HEAD"
+    except urllib.error.HTTPError as e:
+        if e.code not in (405, 501):
+            raise
+        left = budget()
+        if left <= 0:
+            raise TimeoutError("probe deadline exhausted") from e
+        with http_open(url, method="GET", timeout=left) as resp:
+            return resp.status, resp.headers.get("Content-Length"), "GET"
+
+
+def check_links(kind="", timeout=15, total_budget=None):
     """把清单里的 URL 逐条 HEAD 一遍，报告哪些失效。
 
     这是**发布前的固定动作**（路线图 §5.5 要求的"校验链接"流程）：
     上游改路径 / 删文件是常态，清单不会自己知道。
     返回 [{id, name, ok, status, detail}]。
+
+    `total_budget`（秒，#68）给整轮检查设总时限，避免 9×15s 超过外壳的
+    120s 请求超时：每条按剩余条目均分预算，且不超过剩余预算的一半（HTTP
+    的连接与读取两段都可能各占一个 timeout）；预算耗尽后余下条目直接标失败，
+    不再发请求。None 保持旧行为（verify.py 的发布检查）。
     """
     import urllib.error
-    import urllib.request
 
+    started = time.monotonic() if total_budget is not None else None
+    items = catalog_for(kind)
     out = []
-    for item in catalog_for(kind):
+    for idx, item in enumerate(items):
         entry = {"id": item["id"], "name": item["name"], "ok": False,
                  "status": 0, "detail": "", "url": item["url"]}
+        per = float(timeout)
+        deadline = None
+        if total_budget is not None:
+            left = float(total_budget) - (time.monotonic() - started)
+            if left <= 0:
+                entry["detail"] = "check budget exhausted"
+                out.append(entry)
+                continue
+            # 剩余条目均分预算，每条再留一半给 connect/read 两段；
+            # 即使每条都瞬间返回，所有 timeout 之和也不超过总预算的一半。
+            per = min(per, max(0.5, left / (2 * (len(items) - idx))))
+            deadline = time.monotonic() + per
         try:
-            req = urllib.request.Request(
-                item["url"], method="HEAD",
-                headers={"User-Agent": "MPVConfigBuilder/0.1"})
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                entry["status"] = resp.status
-                entry["ok"] = 200 <= resp.status < 400
-                size = resp.headers.get("Content-Length")
-                entry["detail"] = f"{resp.status}" + (f" · {size} B" if size else "")
+            ensure_http_url(item["url"])
+            status, size, method = _probe_url(item["url"], per, deadline=deadline)
+            entry["status"] = status
+            entry["ok"] = 200 <= status < 400
+            entry["detail"] = f"{status}" + (f" · {size} B" if size else "")
+            entry["method"] = method
+            if method == "GET":
+                entry["detail"] += T("（HEAD 不支持，已用 GET 校验）",
+                                     " (HEAD unsupported; verified with GET)",
+                                     " (HEAD nicht unterstützt; mit GET geprüft)")
         except urllib.error.HTTPError as e:
             entry["status"] = e.code
             entry["detail"] = f"{e.code} {e.reason}"

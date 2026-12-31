@@ -20,9 +20,11 @@
 选项元数据（分类 / 类型 / 默认值 / 中文说明）取自 uosc 官方默认 `uosc.conf`
 （`src/uosc.conf`，HEAD 版），不猜、不编。
 """
+import math
 from pathlib import Path
 
 from . import textio
+from .i18n import T
 
 # ---------------------------------------------------------------- 选项元数据
 #
@@ -306,11 +308,20 @@ def load(target, path=None):
     warnings = []
     for r in rows:
         if r.get("duplicate_of"):
-            warnings.append(f"第 {r['line']} 行的 {r['key']} 与第 {r['duplicate_of']} 行重复，"
-                            f"mpv 只用后面那条。")
+            warnings.append(T(
+                "第 {line} 行的 {key} 与第 {dup} 行重复，mpv 只用后面那条。",
+                "Line {line} ({key}) duplicates line {dup}; mpv only uses the later one.",
+                "Zeile {line} ({key}) doppelt Zeile {dup}; mpv verwendet nur die spätere Zeile."
+                ).format(line=r["line"], key=r["key"], dup=r["duplicate_of"]))
     if tf.lossy:
-        warnings.append("文件里有字节无法按任何已知编码解出来，界面显示可能有乱码；"
-                        "保存会按 UTF-8 写回，建议先手工看一眼。")
+        warnings.append(T(
+            "文件里有字节无法按任何已知编码解出来，界面显示可能有乱码；"
+            "保存会按 UTF-8 写回，建议先手工看一眼。",
+            "Some bytes could not be decoded with any known encoding; the UI may show "
+            "garbled text. Saving writes back as UTF-8; please check the file manually.",
+            "Einige Bytes konnten mit keiner bekannten Kodierung dekodiert werden; die "
+            "Oberfläche zeigt möglicherweise Zeichensalat. Beim Speichern wird UTF-8 "
+            "geschrieben; bitte die Datei vorher manuell prüfen."))
     counts = {g[0]: 0 for g in GROUPS}
     unknown = 0
     for r in rows:
@@ -359,19 +370,32 @@ def normalize(key, value):
             return "yes", None
         if low in _FALSE:
             return "no", None
-        return None, f"{key} 只能是 yes / no"
+        return None, T("{key} 只能是 yes / no", "{key} must be yes / no",
+                       "{key} muss yes / no sein").format(key=key)
     if kind == "enum":
         choices = meta["choices"] or ()
         if raw not in choices:
-            return None, f"{key} 只能是 {' / '.join(choices)}"
+            return None, T("{key} 只能是 {choices}", "{key} must be one of {choices}",
+                           "{key} muss einer der Werte {choices} sein").format(
+                               key=key, choices=" / ".join(choices))
         return raw, None
     if kind == "number":
         if raw == "":
-            return None, f"{key} 不能为空"
+            return None, T("{key} 不能为空", "{key} cannot be empty",
+                           "{key} darf nicht leer sein").format(key=key)
         try:
-            float(raw)
+            num = float(raw)
         except ValueError:
-            return None, f"{key} 要填数字，当前是「{raw}」"
+            return None, T("{key} 要填数字，当前是「{raw}」",
+                           "{key} must be a number, got '{raw}'",
+                           "{key} muss eine Zahl sein, erhalten: „{raw}“"
+                           ).format(key=key, raw=raw)
+        # #59：nan / inf / 1e999 / 负数不能写进 uosc.conf；上界 1e9 覆盖像素/毫秒/秒等合理值域
+        if not math.isfinite(num) or num < 0 or num > 1e9:
+            return None, T("{key} 要填非负有限数字（≤ 1e9），当前是「{raw}」",
+                           "{key} must be a finite non-negative number (≤ 1e9), got '{raw}'",
+                           "{key} muss eine endliche nicht-negative Zahl sein (≤ 1e9), "
+                           "erhalten: „{raw}“").format(key=key, raw=raw)
         return raw, None
     return raw, None                          # text
 
@@ -381,13 +405,19 @@ def apply_text(text, values):
 
     · 值和原文一样 → 不算改动（避免「保存一次多出一条变更」）
     · 文件里没有、但 values 里有的已知键 → 追加到末尾
+    · 同一键出现多次 → 合并成一条（保留最后一条的位置，mpv 也以最后一条为准）
     · 未知键、注释、空行、怪行 → 一个字节都不动
     """
     rows, trailing_nl = parse(text)
+    # 预先记下本次要改的键在原文里出现的所有位置，用于合并重复键
+    occurrences = {}
+    for idx, r in enumerate(rows):
+        if r["kind"] == "kv" and r.get("known") and r["key"] in values:
+            occurrences.setdefault(r["key"], []).append(idx)
     out_lines = []
     changes, errors = [], []
     used = set()
-    for r in rows:
+    for idx, r in enumerate(rows):
         if r["kind"] != "kv":
             out_lines.append(r["raw"])
             continue
@@ -399,8 +429,15 @@ def apply_text(text, values):
                 errors.append(err)
                 out_lines.append(r["raw"])
                 continue
-            if new != r["value"]:
-                changes.append({"key": key, "from": r["value"], "to": new})
+            occ = occurrences[key]
+            if idx != occ[-1]:
+                continue                     # 前面的重复行并入最后一条
+            merged = len(occ) - 1
+            if new != r["value"] or merged:
+                item = {"key": key, "from": r["value"], "to": new}
+                if merged:
+                    item["merged"] = merged
+                changes.append(item)
                 out_lines.append(f"{key}={new}")
             else:
                 out_lines.append(r["raw"])
@@ -454,42 +491,69 @@ def create(path, *, newline="\r\n"):
     """新建一份默认 uosc.conf；已存在就拒绝，绝不覆盖。"""
     p = Path(path)
     if p.exists():
-        return {"ok": False, "detail": f"文件已存在：{p}，请直接编辑，别覆盖它"}
+        return {"ok": False, "detail": T("文件已存在：{p}，请直接编辑，别覆盖它",
+                                         "File already exists: {p}; edit it instead of overwriting",
+                                         "Datei existiert bereits: {p}; bitte bearbeiten statt überschreiben"
+                                         ).format(p=p)}
     text, kept = default_text()
     try:
         textio.write(p, text, encoding="utf-8", bom=False, newline=newline,
                      do_backup=False)
     except OSError as e:
-        return {"ok": False, "detail": f"写不了 {p.name}：{e}"}
+        return {"ok": False, "detail": T("写不了 {name}：{e}",
+                                         "Cannot write {name}: {e}",
+                                         "{name} kann nicht geschrieben werden: {e}"
+                                         ).format(name=p.name, e=e)}
     return {"ok": True,
-            "detail": f"已新建 {p}（写入 {len(kept)} 个默认键，其余沿用 uosc 内置默认）",
+            "detail": T("已新建 {p}（写入 {count} 个默认键，其余沿用 uosc 内置默认）",
+                        "Created {p} ({count} default keys written; the rest use uosc defaults)",
+                        "{p} erstellt ({count} Standardtasten geschrieben; der Rest nutzt uosc-Standarde)"
+                        ).format(p=p, count=len(kept)),
             "path": str(p), "keys": len(kept), "newline": "CRLF" if newline == "\r\n" else "LF"}
 
 
-def save(path, values, *, encoding="utf-8", bom=False, newline="\n", dry_run=False):
-    """保存 uosc.conf：先校验，再备份 + 原子写；dry_run 只返回新文本。"""
+def save(path, values, *, encoding=None, bom=None, newline=None, dry_run=False):
+    """保存 uosc.conf：先校验，再备份 + 原子写；dry_run 只返回新文本。
+
+    encoding / bom / newline 显式传入时按其写回；不传（None）时沿用原文件属性。
+    """
     if not isinstance(values, dict) or not values:
-        return {"ok": False, "detail": "没有要改的键"}
+        return {"ok": False, "detail": T("没有要改的键", "No keys to change",
+                                         "Keine zu ändernden Tasten")}
     p = Path(path)
     tf = textio.read(p)
     if tf is None:
-        return {"ok": False, "detail": f"读不了：{p}"}
+        return {"ok": False, "detail": T("读不了：{p}", "Cannot read: {p}",
+                                         "Kann nicht gelesen werden: {p}").format(p=p)}
     text, changes, errors = apply_text(tf.text, values)
     if errors:
         return {"ok": False, "detail": "；".join(errors), "errors": errors}
     if not changes:
-        return {"ok": True, "detail": "没有变化，不用写", "changes": [], "path": str(p)}
+        return {"ok": True,
+                "detail": T("没有变化，不用写", "No changes; nothing written",
+                            "Keine Änderungen; nichts geschrieben"),
+                "changes": [], "path": str(p)}
     if dry_run:
         return {"ok": True, "text": text, "changes": changes, "path": str(p)}
     report = {}
     try:
-        bak = textio.write(p, text, **{"encoding": tf.encoding, "bom": tf.bom,
-                                       "newline": tf.newline, "report": report})
+        bak = textio.write(p, text, encoding=tf.encoding if encoding is None else encoding,
+                           bom=tf.bom if bom is None else bom,
+                           newline=tf.newline if newline is None else newline,
+                           report=report)
     except OSError as e:
-        return {"ok": False, "detail": f"写不了 {p.name}：{e}"}
-    detail = f"改了 {len(changes)} 个键，已备份" + (f"为 {bak.name}" if bak else "")
+        return {"ok": False, "detail": T("写不了 {name}：{e}",
+                                         "Cannot write {name}: {e}",
+                                         "{name} kann nicht geschrieben werden: {e}"
+                                         ).format(name=p.name, e=e)}
+    detail = T("改了 {count} 个键，已备份", "Changed {count} key(s); backed up",
+               "{count} Tasten geändert; gesichert").format(count=len(changes))
+    if bak:
+        detail += T("为 {name}", " as {name}", " als {name}").format(name=bak.name)
     if report.get("fallback"):
-        detail += "；原文编码表示不了新内容，已按 UTF-8 写回"
+        detail += T("；原文编码表示不了新内容，已按 UTF-8 写回",
+                    "; original encoding could not represent the new content, wrote as UTF-8",
+                    "; Originalkodierung konnte neue Inhalte nicht darstellen; als UTF-8 geschrieben")
     return {"ok": True, "detail": detail, "changes": changes, "path": str(p),
             "backup": str(bak) if bak else "", "fallback": bool(report.get("fallback"))}
 

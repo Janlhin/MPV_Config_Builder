@@ -54,9 +54,9 @@ class HotkeyPrimaryTableTest(unittest.TestCase):
         """每个选择器的 id 必须在对应 HTML 里真实存在（防改 id 静默失效）。"""
         for page, sel in sorted(self.table.items()):
             html = STATIC / f"{page}.html"
-            assert html.is_file(), f"{page}.html 不存在，但映射表里有它"
+            self.assertTrue(html.is_file(), f"{page}.html 不存在，但映射表里有它")
             m = re.match(r"^#([A-Za-z][\w-]*)$", sel)
-            assert m, f"{page} 的选择器 {sel!r} 不是 #id 形状 —— 本测试只守 #id，请同步扩展判据"
+            self.assertIsNotNone(m, f"{page} 的选择器 {sel!r} 不是 #id 形状 —— 本测试只守 #id，请同步扩展判据")
             ids = set(re.findall(r'id="([^"]+)"', html.read_text(encoding="utf-8")))
             self.assertIn(m.group(1), ids,
                           f"{page}.html 里没有 id={m.group(1)!r}：映射表与 HTML 脱节了")

@@ -123,12 +123,15 @@ INCLUDE_FILENAME = "mpv-builder.conf"
 
 def get_basic_preset(content, prefer):
     """返回 (预设字典, 说明文字)；找不到时回退到均衡档。"""
-    preset = BASIC_PRESETS.get((content, prefer))
+    key = (content, prefer)
+    preset = BASIC_PRESETS.get(key)
     if preset is None:
-        preset = BASIC_PRESETS[("真人影视", "均衡")]
-    if get_lang() == "en":
+        key = ("真人影视", "均衡")
+        preset = BASIC_PRESETS[key]
+    # #58 残余：de 也走 en 词典（T 的 de → en → zh 回退），德语下不再漏中文
+    if get_lang() in ("en", "de"):
         preset = dict(preset)
-        preset["note"] = T(preset["note"], PRESET_EN.get((content, prefer), preset["note"]))
+        preset["note"] = T(preset["note"], PRESET_EN.get(key, preset["note"]))
     return preset
 
 
@@ -147,5 +150,5 @@ def resolve_shader_slots(slots, catalog_names):
             picked.append(hit)
             names.remove(hit)
         else:
-            notes.append("、".join(slot))
+            notes.append(T("、", " or ", " oder ").join(slot))
     return picked, notes

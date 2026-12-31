@@ -106,12 +106,25 @@ def _is_no(values, key):
 
 
 def _shader_families(shaders):
+    """给每个 shader 路径归属**唯一**家族（命中线索最长的那个）。
+
+    依据：**设计原则**（issue #57）—— 同一个文件名里可能带多个家族名
+    （如仓库自带 `Ani4Kv2 ArtCNN` 是**一个** shader），按旧写法一条路径会
+    同时累加两个家族，单挂一个文件就误报「多个超分家族」。只有不同路径分属
+    不同家族时才算链上串了多轮超分。
+    """
     found = {}
     for path in shaders or []:
         low = str(path).lower()
-        for fam, hints in SHADER_FAMILIES.items():
-            if any(h in low for h in hints):
-                found.setdefault(fam, []).append(path)
+        best = None                     # (命中线索长度, -家族序号, 家族名)
+        for idx, (fam, hints) in enumerate(SHADER_FAMILIES.items()):
+            for hint in hints:
+                if hint in low:
+                    cand = (len(hint), -idx, fam)
+                    if best is None or cand > best:
+                        best = cand
+        if best is not None:
+            found.setdefault(best[2], []).append(path)
     return found
 
 
@@ -270,7 +283,9 @@ def _legacy_detect_conflicts(values, shaders=None, memc=""):
                 [])
 
     # ---- 缓存
-    if _is_no(values, "cache") and _val(values, "demuxer-max-bytes"):
+    # 依据：**逻辑判断**，根在手册 ``--cache`` 条目（默认 ``auto``）——
+    # 只有显式写了 cache=no 才算关；没设 cache 时 mpv 仍开着缓存，不能误报（#57）。
+    if "cache" in values and _is_no(values, "cache") and _val(values, "demuxer-max-bytes"):
         add("cache_off_but_buffer", "info",
             "cache=no 却设了 demuxer-max-bytes",
             "缓存关掉之后这个上限没有意义。",
@@ -664,10 +679,12 @@ def _rule_sharpen_not_last(ctx):
 # ---- 缓存 ----
 # 依据：**逻辑判断**，根在手册 ``--cache`` 条目：「Use ``--demuxer-max-bytes`` to
 #       specify the size of the cache.」—— 缓存都关了，"缓存多大"自然没有意义。
+#       同一条目给出的默认值是 ``auto``，因此必须先确认用户**显式**设了 cache=no
+#       才能判「缓存关掉」；没写 cache 不算关（issue #57）。
 @_kv("cache_off_but_buffer", "info", ["cache", "demuxer-max-bytes"])
 def _rule_cache_off_but_buffer(ctx):
     v = ctx["values"]
-    if _is_no(v, "cache") and _val(v, "demuxer-max-bytes"):
+    if "cache" in v and _is_no(v, "cache") and _val(v, "demuxer-max-bytes"):
         return _Conflict(T("cache=no 却设了 demuxer-max-bytes", "cache=no but demuxer-max-bytes is set",
                            "cache=no, aber demuxer-max-bytes ist gesetzt"),
                 T("缓存关掉之后这个上限没有意义。", "With the cache off, this limit means nothing.",

@@ -233,15 +233,14 @@ CTRL+0 change-list glsl-shaders clr ""
 
 ## 5. 这套说明用在哪？
 
-- 想在 MPV Config Builder 里重现"最锐利组合"：打开程序的 **组合预设** 页，点击 **最锐利基础参数 / mpv-lazy 通用锐利 / mpv-lazy 动漫锐利 / mpv-lazy 最强动漫 / 内置补帧 / mpv-lazy RIFE 补帧** 一键套用。
-  （这段最早是给旧 Tkinter 界面写的；那份界面已移出仓库、归档到 `.git` 历史与仓外
-  `..\MPV_Config_Builder_legacy\`，新版网页界面里也有同一页。）
-- 程序会**自动锁定** `C:\Program Files\mpv-lazy\portable_config`，并读取该目录里真实存在的 `.glsl` / `.vpy`：
-  * Shader / 锐化页只列出 mpv-lazy 里真有的 10 个着色器，勾选即用真实路径，不需要手动选文件
-  * VS 补帧页只列出 mpv-lazy 里真有的 15 个 vpy，勾选后直接生成 `vf=vapoursynth="~~/vs/xxx.vpy"`，同一时间只允许启用一项
-  * 启动时会读 mpv-lazy 当前的 `mpv.conf`，已经启用的项会自动勾上
-- 保存方式：和以前一样用 **复制** 或 **另存为 mpv.conf**，程序不会自动改写 mpv-lazy 目录里的文件。
-- 补帧进阶：装好 `vapoursynth` + `k7sfunc` 后，直接在 **VS 补帧** 页选一项（如 RIFE_NV）即可，配置行会自动生成。
+- 想在 MPV Config Builder 里重现"最锐利组合"：打开 **进阶模式**（`advanced.html`）的 **预设 / 组合** 区，点击 **最锐利基础参数 / mpv-lazy 通用锐利 / mpv-lazy 动漫锐利 / mpv-lazy 最强动漫 / 内置补帧 / mpv-lazy RIFE 补帧** 一键套用；目标优先工作台（`app.html`）的 **着色器 / 组合** 视图也提供同一套组合入口。
+  （旧 Tkinter 界面的同名页已退役并归档在 `.git` 历史中，下列步骤均针对现行网页界面。）
+- 在 **输出** 区点击 **自动探测** 或手动填写目标目录（例如 `C:\Program Files\mpv-lazy\portable_config`）；程序从该目录读取真实存在的 `.glsl` / `.vpy`：
+  * **Shader / 锐化** 区只列出目标目录里真实存在的着色器，选中即用真实路径，不需要手动挑文件
+  * **VS 补帧** 区只列出目标目录里真实存在的 vpy，选中后生成 `vf=vapoursynth="~~/vs/xxx.vpy"`，同一时间只允许启用一项
+  * 载入目标目录现有的 `mpv.conf` 后，已启用的项会同步到界面状态
+- 保存方式：在顶部点 **复制** 或 **另存为** 取走配置文本；要落盘到目标目录，可在 **输出** 区选择「独立 include 文件」或「合并进 mpv.conf」并写入（写前会自动备份，不会静默覆盖）。
+- 补帧进阶：装好 `vapoursynth` + `k7sfunc` 后，直接在 **VS 补帧** 区选一项（如 RIFE_NV）即可，配置行会自动生成。
 
 > 提醒：所有评分/推荐都是启发式的。最终请用 mpv 的 `Shift+i` 看 `GPU Render Time` 和 `dropped frames`，以实际显卡为准。
 

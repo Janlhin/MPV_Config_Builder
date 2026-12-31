@@ -9,6 +9,7 @@
 - 自动探测走 ``shutil.which``；也可显式传入可执行文件路径（用于检测用户指定的 mpv）。
 - 版本解析只取第一个 ``X.Y.Z``，容忍 ``-git-xxx`` 这类后缀。
 """
+import locale
 import re
 import shutil
 import subprocess
@@ -37,6 +38,20 @@ def parse_version(text: str) -> Optional[str]:
     return m.group(1) if m else None
 
 
+def _decode_output(data) -> str:
+    """子进程字节流安全解码（#59）：不抛 UnicodeDecodeError；失败字节按替换字符处理。"""
+    if data is None:
+        return ""
+    if isinstance(data, str):
+        return data
+    for enc in ("utf-8", locale.getpreferredencoding(False), "gb18030"):
+        try:
+            return data.decode(enc)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return data.decode("utf-8", errors="replace")
+
+
 def detect_mpv_version(exe_path: Optional[str] = None) -> Optional[str]:
     """探测 mpv 版本。
 
@@ -50,11 +65,11 @@ def detect_mpv_version(exe_path: Optional[str] = None) -> Optional[str]:
     try:
         out = subprocess.run(
             [exe, "--version"],
-            capture_output=True, text=True, timeout=_TIMEOUT,
+            capture_output=True, timeout=_TIMEOUT,
         )
         if out.returncode != 0:
             return None
-        return parse_version(out.stdout or out.stderr)
+        return parse_version(_decode_output(out.stdout) or _decode_output(out.stderr))
     except (OSError, subprocess.SubprocessError):
         # FileNotFoundError / TimeoutExpired / 其它启动错误：降级为未知
         return None
@@ -102,11 +117,14 @@ def capture_mpv_options(exe_path: Optional[str] = None) -> Optional[Set[str]]:
     try:
         out = subprocess.run(
             [exe, "--list-options"],
-            capture_output=True, text=True, timeout=_TIMEOUT,
+            capture_output=True, timeout=_TIMEOUT,
         )
         if out.returncode != 0:
             return None
-        return _parse_list_options(out.stdout)
+        text = _decode_output(out.stdout) or _decode_output(out.stderr)
+        if not text:
+            return None
+        return _parse_list_options(text)
     except (OSError, subprocess.SubprocessError):
         return None
 

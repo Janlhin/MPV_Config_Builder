@@ -86,7 +86,7 @@ powershell -File scripts\build_installer.ps1
 ## 目录结构明细
 
 ```
-core\                     核心逻辑，与界面无关（29 个模块）
+core\                     核心逻辑，与界面无关（31 个模块）
     schema.py             参数表 / shader·vpy 清单 / 原生选项 / 路径辅助
     writer.py             写回（include / merge，原编码、原子写）
     loader.py             读取解析（[profile] 小节单独列出，不混进全局值）
@@ -99,7 +99,7 @@ core\                     核心逻辑，与界面无关（29 个模块）
     i18n.py               后端文案双语上下文（T14）
     update.py             版本检测
 data\
-    mpv_options_zh.json   829 条原始选项 + 727 条中文说明（来自 mpv_doc-CN，GPL-3.0）
+    mpv_options_zh.json   829 条原始选项 + 727 条中文说明（mpv_doc-CN，GPL-3.0）+ 802 条英文说明（mpv 官方手册）
                           其中 16 条是命令行专用（mpv 标注 not in config files），
                           读取时会滤掉，所以界面里是 813 项
     mpv_keybindings.json  209 条内置默认按键（从你自己的 mpv 里导出）
@@ -122,7 +122,7 @@ tauri\                    桌面外壳（唯一外壳，2026-11-16 起；Tauri 3
     src-tauri\capabilities\default.json   只开 core:default，窗口名 main
     src-tauri\icons\      icon.ico / icon.png（build.py icon 生成到这里）
     src-tauri\src\main.rs spawn 后端 --stdio、按 id 配对、注入 __MPVCB_INVOKE__、优雅退出
-tests\                    单元测试（830 项，含接口端到端与真实脚本测试）
+tests\                    单元测试（1038 项，含接口端到端与真实脚本测试；实测见 verify.py docs）
 ```
 
 ## Tauri 桌面外壳（2026-11-16 起是**唯一**外壳）
@@ -131,7 +131,7 @@ Electron 已在 2026-11-16 整体移除（`electron/` 目录、`electron-builder
 `verify.py electron|packaged`、`test_electron_exit.py` 全部删除）。现在窗口形态只剩
 Tauri 这一套，用的是 **`3.0.0-alpha.6`**（不是 2.x 稳定线）。
 
-判据仍是四条：窗口起、9 个页面能跑、通信通、退出不留孤儿。
+判据仍是四条：窗口起、10 个页面能跑、通信通、退出不留孤儿。
 
 ```
 cd tauri\src-tauri
@@ -142,7 +142,7 @@ cargo build                      # 首次约 1m20s，之后增量 30–40s
 - **前端只有一份**：`tauri.conf.json` 的 `frontendDist` 直指 `../../webui/static`，
   不在 `tauri/` 下复制副本（副本会漂移，已移除的 `electron/renderer/` 已踩过）。
 - **后端走 stdio，不开端口**：`python webui\server.py --stdio`，可用 `MPVCB_PYTHON` /
-  `MPVCB_ROOT` 覆盖。页面侧 `api.js` 只看 `__MPVCB_INVOKE__` 在不在，所以 9 个页面一行没改。
+  `MPVCB_ROOT` 覆盖。页面侧 `api.js` 只看 `__MPVCB_INVOKE__` 在不在，所以当时 9 个页面一行没改（现为 10 个页面）。
 - **退出先礼后兵**：关 stdin → 等 1.5s → 不退才 kill（立刻 kill 会打断正在写的 `mpv.conf`）。
 - **Tauri 3 的两个坑**（已写进 `Cargo.toml` / `main.rs` 注释）：
   ① 运行时拆包了，`Builder::default()` 不再自带 —— 必须加 `tauri-runtime-wry` 依赖并

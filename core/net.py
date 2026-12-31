@@ -1,8 +1,13 @@
 """下载器：内置清单、镜像线路与 HTTP 访问（只用标准库）。"""
 import urllib.error
+import urllib.parse
 import urllib.request
 
+from .i18n import T
 from .schema import APP_TITLE  # noqa: F401  （保持包内引用一致）
+
+# #60：协议白名单 —— 只允许 http/https，杜绝 file:// 读本地文件。
+ALLOWED_SCHEMES = frozenset(("http", "https"))
 
 
 # ---------- 下载器：内置清单与加速线路 ----------
@@ -62,22 +67,70 @@ MIRROR_PREFIXES = {
     "ghfast.top": "https://ghfast.top/",
 }
 MIRROR_OPTIONS = ["自动（直连 → 镜像）", "直连 GitHub"] + list(MIRROR_PREFIXES.keys())
+# #58：镜像模式文案走 i18n 回退，build_url_candidates 同时认中英德三套标签。
+AUTO_MODES = frozenset((
+    "自动（直连 → 镜像）", "Auto (direct → mirror)",
+    "Automatisch (Direkt → Mirror)", "",
+))
+DIRECT_MODES = frozenset((
+    "直连 GitHub", "Direct GitHub", "Direkt GitHub",
+))
+
+
+def mirror_options():
+    """按当前语言给镜像下拉项（缺翻译回退中文，与 core.i18n.T 一致）。"""
+    return [
+        T("自动（直连 → 镜像）", "Auto (direct → mirror)",
+          "Automatisch (Direkt → Mirror)"),
+        T("直连 GitHub", "Direct GitHub", "Direkt GitHub"),
+    ] + list(MIRROR_PREFIXES.keys())
 
 
 def build_url_candidates(url, mode):
     """按加速模式给出尝试顺序：直连 / 镜像。"""
-    if mode.startswith("自动"):
+    mode = "" if mode is None else str(mode)
+    if mode in AUTO_MODES or mode.startswith("自动") or mode.startswith("Auto"):
         return [""] + list(MIRROR_PREFIXES.values())
-    if mode == "直连 GitHub":
+    if mode in DIRECT_MODES or mode.startswith("直连") or mode.startswith("Direct"):
         return [""]
     prefix = MIRROR_PREFIXES.get(mode, "")
     return [prefix, ""] if prefix else [""]
 
 
+def ensure_http_url(url):
+    """校验 URL 只允许 http/https 且有主机名；其它协议一律拒绝。"""
+    try:
+        parts = urllib.parse.urlsplit(str(url or ""))
+    except ValueError as e:
+        raise ValueError("URL 格式不合法") from e
+    if parts.scheme.lower() not in ALLOWED_SCHEMES or not parts.hostname:
+        raise ValueError(f"只允许 http/https 协议（拒绝 {parts.scheme or '无协议'}）")
+    return str(url)
+
+
+class _StrictRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """重定向也不能跳到 http/https 之外（如 file:// / ftp://）。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        ensure_http_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_StrictRedirectHandler())
+
+
+def http_open(url, method="GET", timeout=25, headers=None):
+    """唯一的 HTTP 出口：协议白名单 + 重定向白名单。"""
+    ensure_http_url(url)
+    hdrs = {"User-Agent": "MPVConfigBuilder/0.1"}
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(url, method=method, headers=hdrs)
+    return _OPENER.open(req, timeout=timeout)
+
+
 def _http_request(url, method="GET", timeout=25):
-    req = urllib.request.Request(url, method=method,
-                                 headers={"User-Agent": "MPVConfigBuilder/0.1"})
-    return urllib.request.urlopen(req, timeout=timeout)
+    return http_open(url, method, timeout)
 
 
 def http_fetch(url, timeout=25):

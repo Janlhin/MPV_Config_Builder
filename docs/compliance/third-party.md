@@ -20,14 +20,15 @@ with `SHA256SUMS`, the checksum file wins; regenerate it with
 
 | Content | File | Source | License | Bytes | SHA-256 | Use |
 |---|---|---|---|---|---|---|
-| GPL-3.0 license text | `LICENSE` | SPDX GPL-3.0-only text, plus a project note | GPL-3.0 | **34,950** | `436f3a88657b408eb1322cdc15479adc4717dbe944febfc89624cdb7d4910349` | GPL-3.0 distribution obligation |
+| GPL-3.0 license text | `LICENSE` | SPDX GPL-3.0-only text, plus a project note | GPL-3.0 | **34,961** | `96a6ba5bee0765970e0076a05b00409a139d08bd1cf77b0e313f501bfc16fc47` | GPL-3.0 distribution obligation |
 | ├ upstream text | first 34,674 bytes | Same SPDX source | GPL-3.0 | 34,674 | `fb981668c18a279e285fc4d83fba1e836cc84dd4daa73c9697d3cfd2d8aca6e0` | Verified against the old NOTICE claim |
-| └ project note | last 276 bytes | This project | GPL-3.0 | 276 | `126adc55a0168c0d9a74a667eafd674633cc73ed4a8c1a37b7a6bb30feae2b5c` | Explains why GPL-3.0 |
-| Chinese option descriptions | `data/mpv_options_zh.json` | mpv_doc-CN (hooke007; Chinese translation of the mpv manual) | **GPL-3.0** | **903,783** | `01a99dbd6b18453445d032519cd2316bdb999ebb7b92fef78c59b4c9fae52185` | In-app descriptions; `meta.with_zh = 727`, `meta.count = 829` |
+| └ project note | last 287 bytes | This project | GPL-3.0 | 287 | `d1dfc4ff1f10be447381927ef206b09cee4ac3e0e60d4c7f3181f18911b7d1b7` | Explains why GPL-3.0 |
+| Chinese option descriptions (`zh_desc`) | `data/mpv_options_zh.json` | mpv_doc-CN (hooke007; Chinese translation of the mpv manual) | **GPL-3.0** | **893,087** | `ef213522404ed5eb56a76ae7645a3e3aa9dee9024565523bed855ed1e826e666` | In-app descriptions; `meta.with_zh = 727`, `meta.count = 829` |
+| ├ English option descriptions (`en_desc`) | same file | mpv official `DOCS/man/options.rst` (`meta.source_en`) | mpv project license (GPL-2.0+ / LGPL-2.1+) | — | — | 802 entries; 162 truncated at the 600-char limit |
 | Default keybindings | `data/mpv_keybindings.json` | vanilla mpv `input-bindings` export | mpv project license | 49,352 | `3e5e664b8c771da6241a04bef1fb7195f4686765ebd9194e0f26b3754c17b524` | Keybinding editor |
-| mpv commands | `data/mpv_commands.json` | vanilla mpv `--input-cmdlist` | mpv project license | 8,925 | `40f1cec2ffab3f097c19c4837d637fc556a25c9731507e299f7fef221f608f91` | Command palette / keybinding editor |
+| mpv commands | `data/mpv_commands.json` | vanilla mpv `--input-cmdlist` | mpv project license | 8,926 | `9750bc65d44bd906edb2f8de2174fe851a24eb0883a00aa80d255f892751ce1e` | Command palette / keybinding editor |
 | Raw option dump | `data/_mpv_options_raw.txt` | vanilla mpv `--list-options` | mpv project license | 66,647 | `9ed2827dc992e200dc846c68627cea02867b956549a00ac7399057a8fce5e745` | Source for the option database |
-| Attribution text | `docs/compliance/NOTICE.txt` | This project | GPL-3.0 | 3,608 | `3e8da05af31ce74234e5adb5376f0b2ef45aa7d17661c27acd84971e5bf53141` | Distributor-facing notice |
+| Attribution text | `docs/compliance/NOTICE.txt` | This project | GPL-3.0 | 3,798 | `542cdd429b3d853a2c14330b5bbf630281edb50c45400b833389acebb98b066f` | Distributor-facing notice |
 
 ## Why GPL-3.0
 

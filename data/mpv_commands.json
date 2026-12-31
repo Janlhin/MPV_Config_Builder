@@ -12,33 +12,33 @@
     },
     {
       "name": "seek",
-      "sig": "",
-      "desc": "target=Time [flags=Flags] [legacy=Choice]"
+      "sig": "target=Time [flags=Flags] [legacy=Choice]",
+      "desc": ""
     },
     {
       "name": "revert-seek",
-      "sig": "",
-      "desc": "[flags=Flags]"
+      "sig": "[flags=Flags]",
+      "desc": ""
     },
     {
       "name": "quit",
-      "sig": "",
-      "desc": "[code=Integer]"
+      "sig": "[code=Integer]",
+      "desc": ""
     },
     {
       "name": "quit-watch-later",
-      "sig": "",
-      "desc": "[code=Integer]"
+      "sig": "[code=Integer]",
+      "desc": ""
     },
     {
       "name": "stop",
-      "sig": "",
-      "desc": "[flags=Flags]"
+      "sig": "[flags=Flags]",
+      "desc": ""
     },
     {
       "name": "frame-step",
-      "sig": "",
-      "desc": "[frames=Integer] [flags=Choice]"
+      "sig": "[frames=Integer] [flags=Choice]",
+      "desc": ""
     },
     {
       "name": "frame-back-step",
@@ -47,13 +47,13 @@
     },
     {
       "name": "playlist-next",
-      "sig": "",
-      "desc": "[flags=Choice]"
+      "sig": "[flags=Choice]",
+      "desc": ""
     },
     {
       "name": "playlist-prev",
-      "sig": "",
-      "desc": "[flags=Choice]"
+      "sig": "[flags=Choice]",
+      "desc": ""
     },
     {
       "name": "playlist-next-playlist",
@@ -67,8 +67,8 @@
     },
     {
       "name": "playlist-play-index",
-      "sig": "",
-      "desc": "index=Choice [preserve-options=Flag]"
+      "sig": "index=Choice [preserve-options=Flag]",
+      "desc": ""
     },
     {
       "name": "playlist-shuffle",
@@ -82,43 +82,43 @@
     },
     {
       "name": "sub-step",
-      "sig": "",
-      "desc": "skip=Integer [flags=Choice]"
+      "sig": "skip=Integer [flags=Choice]",
+      "desc": ""
     },
     {
       "name": "sub-seek",
-      "sig": "",
-      "desc": "skip=Integer [flags=Choice]"
+      "sig": "skip=Integer [flags=Choice]",
+      "desc": ""
     },
     {
       "name": "print-text",
-      "sig": "",
-      "desc": "text=String"
+      "sig": "text=String",
+      "desc": ""
     },
     {
       "name": "show-text",
-      "sig": "",
-      "desc": "text=String [duration=Integer] [level=Integer]"
+      "sig": "text=String [duration=Integer] [level=Integer]",
+      "desc": ""
     },
     {
       "name": "expand-text",
-      "sig": "",
-      "desc": "text=String"
+      "sig": "text=String",
+      "desc": ""
     },
     {
       "name": "expand-path",
-      "sig": "",
-      "desc": "text=String"
+      "sig": "text=String",
+      "desc": ""
     },
     {
       "name": "normalize-path",
-      "sig": "",
-      "desc": "filename=String"
+      "sig": "filename=String",
+      "desc": ""
     },
     {
       "name": "escape-ass",
-      "sig": "",
-      "desc": "text=String"
+      "sig": "text=String",
+      "desc": ""
     },
     {
       "name": "show-progress",
@@ -127,78 +127,78 @@
     },
     {
       "name": "sub-add",
-      "sig": "",
-      "desc": "url=String [flags=Flags] [title=String] [lang=String]"
+      "sig": "url=String [flags=Flags] [title=String] [lang=String]",
+      "desc": ""
     },
     {
       "name": "audio-add",
-      "sig": "",
-      "desc": "url=String [flags=Flags] [title=String] [lang=String]"
+      "sig": "url=String [flags=Flags] [title=String] [lang=String]",
+      "desc": ""
     },
     {
       "name": "video-add",
-      "sig": "",
-      "desc": "url=String [flags=Flags] [title=String] [lang=String] [albumart=Flag]"
+      "sig": "url=String [flags=Flags] [title=String] [lang=String] [albumart=Flag]",
+      "desc": ""
     },
     {
       "name": "sub-remove",
-      "sig": "",
-      "desc": "[id=Integer]"
+      "sig": "[id=Integer]",
+      "desc": ""
     },
     {
       "name": "audio-remove",
-      "sig": "",
-      "desc": "[id=Integer]"
+      "sig": "[id=Integer]",
+      "desc": ""
     },
     {
       "name": "video-remove",
-      "sig": "",
-      "desc": "[id=Integer]"
+      "sig": "[id=Integer]",
+      "desc": ""
     },
     {
       "name": "sub-reload",
-      "sig": "",
-      "desc": "[id=Integer]"
+      "sig": "[id=Integer]",
+      "desc": ""
     },
     {
       "name": "audio-reload",
-      "sig": "",
-      "desc": "[id=Integer]"
+      "sig": "[id=Integer]",
+      "desc": ""
     },
     {
       "name": "video-reload",
-      "sig": "",
-      "desc": "[id=Integer]"
+      "sig": "[id=Integer]",
+      "desc": ""
     },
     {
       "name": "rescan-external-files",
-      "sig": "",
-      "desc": "[flags=Choice]"
+      "sig": "[flags=Choice]",
+      "desc": ""
     },
     {
       "name": "screenshot",
-      "sig": "",
-      "desc": "[flags=Flags] [legacy=Choice]"
+      "sig": "[flags=Flags] [legacy=Choice]",
+      "desc": ""
     },
     {
       "name": "screenshot-to-file",
-      "sig": "",
-      "desc": "filename=String [flags=Choice]"
+      "sig": "filename=String [flags=Choice]",
+      "desc": ""
     },
     {
       "name": "screenshot-raw",
-      "sig": "",
-      "desc": "[flags=Choice] [format=Choice]"
+      "sig": "[flags=Choice] [format=Choice]",
+      "desc": ""
     },
     {
       "name": "loadfile",
-      "sig": "",
-      "desc": "url=String [flags=Flags] [index=Integer] [options=Key/value list]"
+      "sig": "url=String [flags=Flags] [index=Integer] [options=Key/value list]",
+      "desc": ""
     },
     {
       "name": "loadlist",
-      "sig": "",
-      "desc": "url=String [flags=Flags] [index=Integer]"
+      "sig": "url=String [flags=Flags] [index=Integer]",
+      "desc": ""
     },
     {
       "name": "playlist-clear",
@@ -207,73 +207,73 @@
     },
     {
       "name": "playlist-remove",
-      "sig": "",
-      "desc": "index=Choice"
+      "sig": "index=Choice",
+      "desc": ""
     },
     {
       "name": "playlist-move",
-      "sig": "",
-      "desc": "index1=Integer index2=Integer"
+      "sig": "index1=Integer index2=Integer",
+      "desc": ""
     },
     {
       "name": "run",
-      "sig": "",
-      "desc": "command=String args=String..."
+      "sig": "command=String args=String...",
+      "desc": ""
     },
     {
       "name": "subprocess",
-      "sig": "",
-      "desc": "args=String list [playback_only=Flag] [capture_size=ByteSize] [capture_stdout=Flag] [capture_stderr=Flag] [detach=Flag] [env=String list] [stdin_data=String] [passthrough_stdin=Flag]"
+      "sig": "args=String list [playback_only=Flag] [capture_size=ByteSize] [capture_stdout=Flag] [capture_stderr=Flag] [detach=Flag] [env=String list] [stdin_data=String] [passthrough_stdin=Flag]",
+      "desc": ""
     },
     {
       "name": "set",
-      "sig": "",
-      "desc": "name=String value=String"
+      "sig": "name=String value=String",
+      "desc": ""
     },
     {
       "name": "del",
-      "sig": "",
-      "desc": "name=String"
+      "sig": "name=String",
+      "desc": ""
     },
     {
       "name": "change-list",
-      "sig": "",
-      "desc": "name=String operation=String value=String"
+      "sig": "name=String operation=String value=String",
+      "desc": ""
     },
     {
       "name": "add",
-      "sig": "",
-      "desc": "name=String [value=Double]"
+      "sig": "name=String [value=Double]",
+      "desc": ""
     },
     {
       "name": "cycle",
-      "sig": "",
-      "desc": "name=String [value=up|down]"
+      "sig": "name=String [value=up|down]",
+      "desc": ""
     },
     {
       "name": "multiply",
-      "sig": "",
-      "desc": "name=String value=Double"
+      "sig": "name=String value=Double",
+      "desc": ""
     },
     {
       "name": "cycle-values",
-      "sig": "",
-      "desc": "arg0=String arg1=String argN=String..."
+      "sig": "arg0=String arg1=String argN=String...",
+      "desc": ""
     },
     {
       "name": "enable-section",
-      "sig": "",
-      "desc": "name=String [flags=Flags]"
+      "sig": "name=String [flags=Flags]",
+      "desc": ""
     },
     {
       "name": "disable-section",
-      "sig": "",
-      "desc": "name=String"
+      "sig": "name=String",
+      "desc": ""
     },
     {
       "name": "define-section",
-      "sig": "",
-      "desc": "name=String contents=String [flags=Choice]"
+      "sig": "name=String contents=String [flags=Choice]",
+      "desc": ""
     },
     {
       "name": "ab-loop",
@@ -287,23 +287,23 @@
     },
     {
       "name": "af",
-      "sig": "",
-      "desc": "operation=String value=String"
+      "sig": "operation=String value=String",
+      "desc": ""
     },
     {
       "name": "vf",
-      "sig": "",
-      "desc": "operation=String value=String"
+      "sig": "operation=String value=String",
+      "desc": ""
     },
     {
       "name": "af-command",
-      "sig": "",
-      "desc": "label=String command=String argument=String [target=String]"
+      "sig": "label=String command=String argument=String [target=String]",
+      "desc": ""
     },
     {
       "name": "vf-command",
-      "sig": "",
-      "desc": "label=String command=String argument=String [target=String]"
+      "sig": "label=String command=String argument=String [target=String]",
+      "desc": ""
     },
     {
       "name": "ao-reload",
@@ -312,33 +312,33 @@
     },
     {
       "name": "script-binding",
-      "sig": "",
-      "desc": "name=String [arg=String]"
+      "sig": "name=String [arg=String]",
+      "desc": ""
     },
     {
       "name": "script-message",
-      "sig": "",
-      "desc": "args=String..."
+      "sig": "args=String...",
+      "desc": ""
     },
     {
       "name": "script-message-to",
-      "sig": "",
-      "desc": "target=String args=String..."
+      "sig": "target=String args=String...",
+      "desc": ""
     },
     {
       "name": "overlay-add",
-      "sig": "",
-      "desc": "id=Integer x=Integer y=Integer file=String offset=Integer fmt=String w=Integer h=Integer stride=Integer [dw=Integer] [dh=Integer]"
+      "sig": "id=Integer x=Integer y=Integer file=String offset=Integer fmt=String w=Integer h=Integer stride=Integer [dw=Integer] [dh=Integer]",
+      "desc": ""
     },
     {
       "name": "overlay-remove",
-      "sig": "",
-      "desc": "id=Integer"
+      "sig": "id=Integer",
+      "desc": ""
     },
     {
       "name": "osd-overlay",
-      "sig": "",
-      "desc": "id=Integer64 format=Choice data=String [res_x=Integer] [res_y=Integer] [z=Integer] [hidden=Flag] [compute_bounds=Flag]"
+      "sig": "id=Integer64 format=Choice data=String [res_x=Integer] [res_y=Integer] [z=Integer] [hidden=Flag] [compute_bounds=Flag]",
+      "desc": ""
     },
     {
       "name": "write-watch-later-config",
@@ -352,58 +352,58 @@
     },
     {
       "name": "mouse",
-      "sig": "",
-      "desc": "x=Integer y=Integer [button=Integer] [mode=Choice]"
+      "sig": "x=Integer y=Integer [button=Integer] [mode=Choice]",
+      "desc": ""
     },
     {
       "name": "keybind",
-      "sig": "",
-      "desc": "name=String cmd=String [comment=String]"
+      "sig": "name=String cmd=String [comment=String]",
+      "desc": ""
     },
     {
       "name": "keypress",
-      "sig": "",
-      "desc": "name=String [scale=Double]"
+      "sig": "name=String [scale=Double]",
+      "desc": ""
     },
     {
       "name": "keydown",
-      "sig": "",
-      "desc": "name=String"
+      "sig": "name=String",
+      "desc": ""
     },
     {
       "name": "keyup",
-      "sig": "",
-      "desc": "[name=String]"
+      "sig": "[name=String]",
+      "desc": ""
     },
     {
       "name": "apply-profile",
-      "sig": "",
-      "desc": "name=String [mode=Choice]"
+      "sig": "name=String [mode=Choice]",
+      "desc": ""
     },
     {
       "name": "load-config-file",
-      "sig": "",
-      "desc": "filename=String"
+      "sig": "filename=String",
+      "desc": ""
     },
     {
       "name": "load-input-conf",
-      "sig": "",
-      "desc": "filename=String"
+      "sig": "filename=String",
+      "desc": ""
     },
     {
       "name": "load-script",
-      "sig": "",
-      "desc": "filename=String"
+      "sig": "filename=String",
+      "desc": ""
     },
     {
       "name": "dump-cache",
-      "sig": "",
-      "desc": "start=Time end=Time filename=String"
+      "sig": "start=Time end=Time filename=String",
+      "desc": ""
     },
     {
       "name": "ab-loop-dump-cache",
-      "sig": "",
-      "desc": "filename=String"
+      "sig": "filename=String",
+      "desc": ""
     },
     {
       "name": "ab-loop-align-cache",
@@ -417,8 +417,8 @@
     },
     {
       "name": "update-clipboard",
-      "sig": "",
-      "desc": "type=Choice [timeout=Integer]"
+      "sig": "type=Choice [timeout=Integer]",
+      "desc": ""
     },
     {
       "name": "context-menu",
@@ -427,13 +427,13 @@
     },
     {
       "name": "flush-status-line",
-      "sig": "",
-      "desc": "clear=Flag"
+      "sig": "clear=Flag",
+      "desc": ""
     },
     {
       "name": "notify-property",
-      "sig": "",
-      "desc": "property=String"
+      "sig": "property=String",
+      "desc": ""
     }
   ]
 }

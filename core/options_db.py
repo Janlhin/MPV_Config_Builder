@@ -158,10 +158,48 @@ _RAW_TYPE_RE = re.compile(
     + "|".join(re.escape(k) for k in sorted(_RAW_TYPES, key=len, reverse=True))
     + r")(?![A-Za-z0-9_])"
 )
+# 数值（含科学计数法，如 4.6116860184274e+18 / 3.4028234663853e+38）
+_NUM_RE = r"-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
 _RANGE_RE = re.compile(
-    r"^(?:-?[\w.]+\s+to\s+-?[\w.]+|to\s+any|any|\d*\s*to\s*\d*)$", re.IGNORECASE
+    rf"^(?:{_NUM_RE}\s+to\s+{_NUM_RE}|to\s+any|any|\d*\s*to\s*\d*|"
+    rf"-?[\w.]+\s+to\s+-?[\w.]+)$",
+    re.IGNORECASE,
 )
 _PAREN_RE = re.compile(r"\(([^()]*)\)")
+
+
+def _strip_flags(body):
+    """剥离括号外的 `[flag]` 标记，返回 (flags, 剩余正文)。
+
+    括号里的 `[]` 是选项值本身（如 `(default: [],（）)`、`(default: [-+-])`），
+    绝不能当 flag 删掉（issue #68 / R2-12）。
+    """
+    flags = []
+    out = []
+    depth = 0
+    i = 0
+    while i < len(body):
+        ch = body[i]
+        if ch == "(":
+            depth += 1
+            out.append(ch)
+            i += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+            out.append(ch)
+            i += 1
+        elif ch == "[" and depth == 0:
+            end = body.find("]", i + 1)
+            if end != -1:
+                flags.append(body[i + 1:end])
+                i = end + 1
+            else:
+                out.append(ch)
+                i += 1
+        else:
+            out.append(ch)
+            i += 1
+    return flags, "".join(out)
 
 
 def _split_parens(body):
@@ -236,8 +274,9 @@ def _fill_raw_type(entry, body):
     entry["raw_sig"] = body
     if "[deprecated]" in body:
         entry["deprecated"] = True
-    entry["flags"] = re.findall(r"\[([^\[\]]+)\]", body)
-    body = re.sub(r"\[[^\[\]]*\]", " ", body).strip()
+    flags, body = _strip_flags(body)
+    entry["flags"] = flags
+    body = body.strip()
 
     head, groups = _split_parens(body)
     m = _RAW_TYPE_RE.match(head)
@@ -325,14 +364,21 @@ def _rst_heading_lines(lines):
     return out
 
 
-def _strip_rst_inline(text):
-    """清掉行内代码/引用/粗斜体等 RST 标记，保留文字本身。"""
+def _strip_rst_inline(text, en=False):
+    """清掉行内代码/引用/粗斜体等 RST 标记，保留文字本身。
+
+    `en=True` 时把标记替换成空格而不是空串：英文单词紧贴行内代码（如
+    ``banding ``--deband-iterations`` ``）时，直接删反引号会把两个词粘在一起。
+    """
+    pad = " " if en else ""
     if "``" in text:
         # 行内代码跨行时，行尾与续行首的空白要一起吃掉
-        text = re.sub(r"``\s*\n\s*", "", text)
-        text = re.sub(r"\s*``", "", text)
-    text = _REF_RE.sub(r"\1", text)
-    text = _MARKUP_RE.sub(lambda m: m.group(1) or m.group(2), text)
+        text = re.sub(r"``\s*\n\s*", pad, text)
+        text = re.sub(r"\s*``", pad, text)
+    text = _REF_RE.sub((r" \1 " if en else r"\1"), text)
+    text = _MARKUP_RE.sub(
+        lambda m: f" {m.group(1) or m.group(2)} " if en else (m.group(1) or m.group(2)),
+        text)
     text = text.replace("\\", "")
     text = re.sub(r"[ \t]+", " ", text).strip()
     return text.strip(_LEAD_STRIP)
@@ -437,6 +483,34 @@ def _join_zh(paras, limit=ZH_DESC_LIMIT):
             pieces.append(_ZH_JOIN)
         pieces.append(para)
     text = "".join(pieces).strip()
+    if limit and len(text) > limit:
+        text = text[: limit - 1].rstrip() + "…"
+    return text
+
+
+# 英文说明的段落分隔符：永远是空格，绝不插中文句号（issue #51）
+_EN_JOIN = " "
+
+
+def _join_en(paras, limit=0):
+    """把英文手册的折行/段落压成一行英文。
+
+    与 `_join_zh` 完全独立：按空白与句末标点补空格，绝不插 ``。``，
+    也不按中文字数硬截断（截断会产生半截英文句子）。
+    """
+    if isinstance(paras, str):
+        paras = paras.split("\n")
+    pieces = []
+    for para in paras:
+        para = " ".join(str(para).split())
+        if not para:
+            continue
+        if pieces and not pieces[-1].endswith((" ", "-")):
+            pieces.append(_EN_JOIN)
+        pieces.append(para)
+    text = "".join(pieces).strip()
+    # 句末标点后补空格时不要出现多余空白，标点前也不留空格
+    text = re.sub(r"\s+([.,;:!?)\]])", r"\1", text)
     if limit and len(text) > limit:
         text = text[: limit - 1].rstrip() + "…"
     return text
@@ -594,7 +668,9 @@ def _parse_en_rst_text(text):
             end += 1
         body = [ln for ln in lines[i + 1:end]
                 if ln.strip() and not _DIRECTIVE_RE.match(ln)]
-        desc = _join_zh(body) if body else ""
+        # 英文正文同样必须清掉 RST 行内标记（``--opt`` / `ref`_ / **粗体**），
+        # 否则 en_desc 会带着反引号直接进英文界面（issue #51）。
+        desc = _join_en(_strip_rst_inline("\n".join(body), en=True)) if body else ""
         exs = _extract_examples(lines, i + 1, end)
         for name, sig in tokens:
             key = name[2:] if name.startswith("--") else name.lstrip("-")
@@ -773,7 +849,11 @@ def reset_cache():
 
 def _match_rank(entry, needle):
     """命中位置评分：0 选项名完全相同 > 1 选项名前缀 > 2 选项名包含
-    > 3 分类名 > 4 中文签名 > 5 中文说明；未命中返回 None。"""
+    > 3 分类名 > 4 中文签名 > 5 中文说明 > 6 英文说明；未命中返回 None。
+
+    英文说明也纳入检索（issue #58）：英文界面搜 ``banding`` 要能命中 deband，
+    而不是只能靠选项名或中文说明。
+    """
     key = (entry.get("key") or "").lower()
     if key == needle:
         return 0
@@ -787,7 +867,26 @@ def _match_rank(entry, needle):
         return 4
     if needle in (entry.get("zh_desc") or "").lower():
         return 5
+    if needle in (entry.get("en_desc") or "").lower():
+        return 6
     return None
+
+
+def option_title_detail(entry, lang=None):
+    """按当前语言给搜索结果选标题与说明：de → en → zh 回退（issue #58）。
+
+    签名 ``zh_sig`` 语言无关（如 ``--deband=<yes|no>``），可直接作标题；
+    说明按语言挑中文或英文，缺英文时回退中文、缺中文时回退英文。
+    """
+    from .i18n import get_lang
+
+    lang = lang or get_lang()
+    title = (entry.get("zh_sig") or entry.get("key") or "")
+    if lang in ("en", "de"):
+        detail = (entry.get("en_desc") or entry.get("zh_desc") or "")
+    else:
+        detail = (entry.get("zh_desc") or entry.get("en_desc") or "")
+    return title, detail
 
 
 def search(db, keyword, limit=None):

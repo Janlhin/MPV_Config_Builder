@@ -37,11 +37,15 @@ stdio 直接接后端，不开端口）就只能重写。
   · 未命中的 GET → `404` 纯文本 `"not found"`（**不是 JSON**）
   · **POST body 不是合法 JSON 时传空 dict，而不是报 400**（解析失败由适配器兜）
   · 处理函数抛异常 → `500 {"ok": false, "detail": "<类名>: <消息>"}`
+
+安全补强（#33 / #61）：GET 分发期间开启只读闸门，禁止改可信目录 / settings；
+POST body 若是合法 JSON 但不是对象（如 `[]`）直接 400，不进处理函数。
 """
 from dataclasses import dataclass, field
+import re
 from typing import Any, Dict, Optional, Union
 
-from core.i18n import set_lang as _set_lang, TD as _TD
+from core.i18n import _EXACT as _EXACT_I18N, set_lang as _set_lang, TD as _TD
 
 
 @dataclass
@@ -184,20 +188,43 @@ def _resolve(name):
     return getattr(server, name)
 
 
+# #68：异常消息里的绝对路径（含引号内带空格的路径）不得回显给客户端
+_PATH_QUOTED = re.compile(r"(['\"])(?:[A-Za-z]:[\\/]|\\\\|/)[^'\"]*\1")
+_PATH_BARE = re.compile(
+    r"(?:[A-Za-z]:[\\/]|\\\\)[^\s\"'<>|,;)\]}]+|/(?:[\w.\-]+/)+[\w.\-]+")
+
+
+def _safe_error(e):
+    msg = " ".join(str(e).splitlines())
+    msg = _PATH_QUOTED.sub("<path>", msg)
+    msg = _PATH_BARE.sub("<path>", msg)
+    return f"{type(e).__name__}: {msg}"[:240]
+
+
 def _error(e):
-    """异常 → 500。只给类名与消息，**不泄 traceback**（NFR-4）。"""
-    return _resp(500, {"ok": False, "detail": f"{type(e).__name__}: {e}"})
+    """异常 → 500。只给类名与过滤后的消息，**不泄 traceback 与本地路径**（NFR-4 / #68）。"""
+    return _resp(500, {"ok": False, "detail": _safe_error(e)})
 
 
 def _translate(payload):
-    """detail / error 字段统一过 TD（只在 en 下真的翻）。"""
-    if isinstance(payload, dict):
-        return {k: (_TD(v) if k in ("detail", "error") and isinstance(v, str)
-                    else _translate(v))
-                for k, v in payload.items()}
-    if isinstance(payload, list):
-        return [_translate(x) for x in payload]
-    return payload
+    """只翻 UI 报错串，不改写业务 payload（#68）。
+
+    以前递归替换每一层 dict 的 detail/error，会把下载清单、体检报告、
+    用户配置里的同名字段当报错串翻掉。现在只处理：
+      · 失败响应的顶层 detail / error；
+      · 成功响应顶层已登记的固定状态句（如 "准备中…"）。
+    """
+    if not isinstance(payload, dict):
+        return payload
+    out = dict(payload)
+    if out.get("ok") is False:
+        for name in ("detail", "error"):
+            if isinstance(out.get(name), str):
+                out[name] = _TD(out[name])
+        return out
+    if isinstance(out.get("detail"), str) and out["detail"] in _EXACT_I18N:
+        out["detail"] = _TD(out["detail"])
+    return out
 
 
 def _resp(status, payload, json=True):
@@ -221,29 +248,43 @@ def dispatch(req):
         _lang = req.query.get("lang")
     if not _lang and isinstance(req.body, dict):
         _lang = req.body.get("lang")
-    _set_lang(_lang)
+    _set_lang(_lang if isinstance(_lang, str) else None)
 
     path = req.path or ""
-    method = (req.method or "GET").upper()
+    method = str(req.method or "GET").upper()
 
     if method == "GET":
-        # ① 无参表优先（重构前就是先查 ROUTES_GET 再查 ROUTES_QUERY）
-        name = ROUTES_GET.get(path)
-        if name:
-            try:
-                return _resp(200, _resolve(name)())
-            except Exception as e:                       # noqa: BLE001
-                return _error(e)
-        name = ROUTES_QUERY.get(path)
-        if name:
-            try:
-                return _resp(200, _resolve(name)(dict(req.query or {})))
-            except Exception as e:                       # noqa: BLE001
-                return _error(e)
-        # 未命中的 GET：这里只回"不是我的"，**静态文件由适配器负责**
-        return _resp(404, NOT_FOUND_TEXT, json=False)
+        if req.query is not None and not isinstance(req.query, dict):
+            return _resp(400, {"ok": False, "detail": "查询参数必须是对象"})
+        # GET 只读闸门（#33）：无论 HTTP 还是 stdio，GET 期间都不许改白名单 / settings。
+        # 放在分发层而不是某个路由里，新增 GET 路由也默认受保护。
+        _in_ro = _resolve("_in_read_only_dispatch")
+        _set_ro = _resolve("_set_dispatch_read_only")
+        was_ro = _in_ro()
+        _set_ro(True)
+        try:
+            # ① 无参表优先（重构前就是先查 ROUTES_GET 再查 ROUTES_QUERY）
+            name = ROUTES_GET.get(path)
+            if name:
+                try:
+                    return _resp(200, _resolve(name)())
+                except Exception as e:                   # noqa: BLE001
+                    return _error(e)
+            name = ROUTES_QUERY.get(path)
+            if name:
+                try:
+                    return _resp(200, _resolve(name)(dict(req.query or {})))
+                except Exception as e:                   # noqa: BLE001
+                    return _error(e)
+            # 未命中的 GET：这里只回"不是我的"，**静态文件由适配器负责**
+            return _resp(404, NOT_FOUND_TEXT, json=False)
+        finally:
+            _set_ro(was_ro)
 
     if method == "POST":
+        # 合法 JSON 但不是对象（如 []）不能进处理函数，否则 AttributeError → 500（#61）
+        if req.body is not None and not isinstance(req.body, dict):
+            return _resp(400, {"ok": False, "detail": "请求体必须是 JSON 对象"})
         name = ROUTES_POST.get(path)
         if not name:
             # 重构前就是这个词，现有测试盯着它

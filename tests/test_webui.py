@@ -54,7 +54,7 @@ class WebUITest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.target = Path(self.tmp.name)
         server._TRUSTED_TARGETS.clear()
-        server._resolve_target({"target": str(self.target)})   # 走正规登记路径
+        server._trust_target(str(self.target))   # 显式登记路径（仅 POST 选择动作可用）
         (self.target / "mpv.conf").write_text(SAMPLE, encoding="utf-8")
         (self.target / "shaders").mkdir()
         (self.target / "shaders" / "Anime4K_Restore_CNN_M.glsl").write_text("// x", encoding="utf-8")

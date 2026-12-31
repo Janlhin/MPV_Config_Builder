@@ -17,19 +17,37 @@ LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 TABLE_SEP = re.compile(r"^\s*\|?[\s:\-|]+\|[\s:\-|]*$")
 
 
+_CODE_TOKEN = "\x00MDCODE"
+
+
 def _inline(text):
-    """行内标记 → HTML（先转义，再放行我们自己的标签）。"""
-    s = html.escape(text, quote=False)
-    s = INLINE_CODE.sub(lambda m: f"<code>{m.group(1)}</code>", s)
+    """行内标记 → HTML。
+
+    #60：先把行内代码抠出来占位（代码段里不生成 <a>/<strong> 等标签），
+    其余文本转义一次；URL 在已转义文本里是 `&amp;`，先反转义再做协议判断，
+    最后只对 URL 转义一次，避免 `&amp;amp;` 双重转义。
+    """
+    codes = []
+
+    def hold_code(m):
+        codes.append(f"<code>{html.escape(m.group(1), quote=False)}</code>")
+        return f"{_CODE_TOKEN}{len(codes) - 1}\x00"
+
+    s = INLINE_CODE.sub(hold_code, str(text))
+    s = html.escape(s, quote=False)
     s = BOLD.sub(lambda m: f"<strong>{m.group(1)}</strong>", s)
     s = ITALIC.sub(lambda m: f"<em>{m.group(1)}</em>", s)
 
     def link(m):
-        label, url = m.group(1), m.group(2)
-        if url.startswith(("http://", "https://")):
-            return f'<a href="{html.escape(url, quote=True)}" target="_blank">{label}</a>'
+        label, url = m.group(1), html.unescape(m.group(2))
+        if url.lower().startswith(("http://", "https://")) and not any(
+                ord(ch) < 0x20 for ch in url):
+            return (f'<a href="{html.escape(url, quote=True)}" '
+                    f'target="_blank">{label}</a>')
         return label
     s = LINK.sub(link, s)
+    for idx, tag in enumerate(codes):
+        s = s.replace(f"{_CODE_TOKEN}{idx}\x00", tag)
     return s
 
 

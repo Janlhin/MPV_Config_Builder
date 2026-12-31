@@ -200,7 +200,6 @@ window.I18N_ZH2EN = {
   '（正在加载…）': '(Loading…)',
   '给这套起个名字，例如：看番用': 'Name this set, e.g. "for anime"',
   // 整句收录：不收录的话短条目「写入」会把标题切成「Write方式」
-  '写入方式': 'How to write',
   '全部选项': 'All options',
   '载入它的选项': 'Load its options',
   '独立文件': 'Separate file',
@@ -291,8 +290,6 @@ window.I18N_ZH2EN = {
   '🧩 选择分类': '🧩 Pick a category',
   '😈 地狱模式': '😈 Hell mode',
   '⌨️ 快捷键': '⌨️ Shortcuts',
-  '未设置': 'Not set',
-  '更改': 'Change',
   '🔄 重新读取': '🔄 Re-read',
   '📂 选文件': '📂 Pick a file',
   '读进来的是什么，保存下去就是什么 —— 中间没有任何加工。':
