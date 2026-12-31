@@ -5,6 +5,7 @@
 """
 import ctypes
 import locale
+import os
 import subprocess
 
 VREFRESH = 116  # GetDeviceCaps 的刷新率索引
@@ -45,7 +46,16 @@ def _decode_output(data):
         return ""
     if isinstance(data, str):
         return data
-    for enc in ("utf-8", locale.getpreferredencoding(False), "gb18030"):
+    # Windows 上 PowerShell 的中文输出常是 GBK/GB18030 字节，而 CI（en-US）
+    # 的 preferredencoding 是 cp1252：它能把 GBK 字节"成功"解成乱码而不报错，
+    # 所以中文代码页必须排在 preferred 前面试。
+    encodings = ["utf-8"]
+    if os.name == "nt":
+        encodings.append("gb18030")
+    encodings.append(locale.getpreferredencoding(False))
+    if os.name != "nt":
+        encodings.append("gb18030")
+    for enc in encodings:
         try:
             return data.decode(enc)
         except (UnicodeDecodeError, LookupError):

@@ -122,7 +122,7 @@ class OtherModulesUsePathsTest(unittest.TestCase):
 
     def test_keys_uses_data_dir(self):
         src = self._src("core/keys.py")
-        self.assertIn("from .paths import data_dir", src)
+        self.assertRegex(src, r"from \.paths import [^\n]*\bdata_dir\b")
         self.assertIn("DATA = data_dir()", src)
         self.assertNotIn('Path(__file__).resolve().parent.parent / "data"', src)
 

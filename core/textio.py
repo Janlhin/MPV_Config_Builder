@@ -271,7 +271,7 @@ def _make_writable(path):
         pass
 
 
-def write_atomic(path, data, *, fsync=True, retries=3, tmp_suffix=".tmp"):
+def write_atomic(path, data, *, fsync=True, retries=10, tmp_suffix=".tmp"):
     """原子写字节：同目录临时文件 → flush/fsync → os.replace。
 
     为什么必须这样：直接 write_bytes 是「先截断目标再写」，写到一半崩溃/断电，
@@ -316,7 +316,7 @@ def write_atomic(path, data, *, fsync=True, retries=3, tmp_suffix=".tmp"):
                     return p
                 except PermissionError as e:   # Windows：目标被 mpv / 编辑器占用
                     last = e
-                    time.sleep(0.05 * (i + 1))
+                    time.sleep(min(0.02 * (i + 1), 0.15))
             raise last
         finally:
             if readonly and p.exists():

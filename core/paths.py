@@ -131,5 +131,41 @@ def describe():
     }
 
 
+def canonical_path(path):
+    """规整成可比较的绝对路径：展开符号链接/联接点与 Windows 8.3 短名。
+
+    为什么不直接用 `Path.resolve()`：Windows 上 `resolve()` 只对**存在**的路径
+    展开 8.3 短名（例如 CI runner 的 `C:\\Users\\RUNNER~1\\...`）。文件还没落盘时
+    结果仍是短名，而已存在的根目录解析成长名，`relative_to` 就会误判越界。
+    这里先向上找到最近的已存在祖先做 resolve，再把剩余分量原样接回去。
+    解析失败返回 None。
+    """
+    if path is None:
+        return None
+    try:
+        p = Path(os.path.abspath(str(path)))
+    except (OSError, TypeError, ValueError):
+        return None
+    tail = []
+    cur = p
+    try:
+        while not cur.exists() and cur != cur.parent:
+            tail.append(cur.name)
+            cur = cur.parent
+        base = cur.resolve()
+    except (OSError, ValueError):
+        return None
+    if tail:
+        base = base.joinpath(*reversed(tail))
+    return base
+
+
+def path_key(path):
+    """路径比较键：canonical_path + 平台大小写折叠（Windows 不区分大小写）；失败返回 None。"""
+    p = canonical_path(path)
+    return None if p is None else os.path.normcase(str(p))
+
+
 __all__ = ["is_frozen", "bundle_root", "data_dir", "doc_path",
-           "writable_root", "user_data_dir", "set_user_data_dir", "describe"]
+           "writable_root", "user_data_dir", "set_user_data_dir", "describe",
+           "canonical_path", "path_key"]

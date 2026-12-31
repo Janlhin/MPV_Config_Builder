@@ -16,6 +16,7 @@ import zipfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from .i18n import T, get_lang
+from .paths import canonical_path, path_key
 
 from .net import build_url_candidates, ensure_http_url, http_fetch, http_open
 from . import textio
@@ -65,25 +66,43 @@ def safe_member_rel(raw):
 
 
 def inside_root(root, path, allow_equal=False):
-    """`path` 解析符号链接后仍必须落在 `root` 内；否则 False。"""
-    try:
-        r = Path(root).resolve()
-        p = Path(path).resolve()
-        p.relative_to(r)
-    except (OSError, ValueError):
+    """`path` 解析符号链接后仍必须落在 `root` 内；否则 False。
+
+    比较键统一走 `path_key`（展开 Windows 8.3 短名 + 大小写折叠），避免
+    `C:\\Users\\RUNNER~1\\...` 与 `C:\\Users\\runneradmin\\...` 被当成两个目录。
+    """
+    r_key = path_key(root)
+    p_key = path_key(path)
+    if r_key is None or p_key is None:
         return False
-    return allow_equal or p != r
+    if p_key == r_key:
+        return allow_equal
+    prefix = r_key if r_key.endswith(os.sep) else r_key + os.sep
+    return p_key.startswith(prefix)
 
 
 def _dirs_have_no_symlink(root, target):
     """从 root 到 target 的父目录链路不得含符号链接。"""
-    root = Path(root).resolve()
+    root_c = canonical_path(root)
+    tgt_c = canonical_path(target)
+    if root_c is None or tgt_c is None:
+        return False
     try:
-        rel = Path(target).relative_to(root)
+        rel = tgt_c.relative_to(root_c)
     except ValueError:
         return False
-    cur = root
+    cur = root_c
     for part in rel.parts[:-1]:
+        cur = cur / part
+        if cur.is_symlink():
+            return False
+    # 调用方原始写法（未展开短名/符号链接）也按同一条相对链路逐级查一遍
+    try:
+        rel_raw = Path(target).relative_to(Path(root))
+    except ValueError:
+        return True
+    cur = root_c
+    for part in rel_raw.parts[:-1]:
         cur = cur / part
         if cur.is_symlink():
             return False

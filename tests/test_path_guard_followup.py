@@ -23,7 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from core import keys, schema, search                              # noqa: E402
+from core import installer, keys, loader, paths, schema, search   # noqa: E402
 from webui import server                                          # noqa: E402
 
 SECRET = "TOP_SECRET_KEYS_GUARD"
@@ -363,6 +363,45 @@ class ApiKeysGuardTest(unittest.TestCase):
         self.assertIsNotNone(keys_group, text[:300])
         self.assertTrue(any("SEARCH_MARKER" in (it.get("title") or "")
                             for it in keys_group["items"]), text[:300])
+
+
+@unittest.skipUnless(os.name == "nt", "8.3 短名只在 Windows 上有")
+class ShortPathNameTest(unittest.TestCase):
+    """Windows 8.3 短名（如 CI runner 的 C:\\Users\\RUNNER~1）下守卫不得误判越界。
+
+    旧实现用 Path.resolve() 比较：尚不存在的子路径保留短名、已存在的根目录
+    展开成长名，relative_to 失败 → 合法路径被判越界（PR #70 CI 红灯的根因）。
+    """
+
+    def _short_name(self, p):
+        """取 p 的 8.3 短名；卷上没生成短名时返回原路径。"""
+        try:
+            import ctypes
+            buf = ctypes.create_unicode_buffer(1024)
+            n = ctypes.windll.kernel32.GetShortPathNameW(str(p), buf, 1024)
+        except Exception:
+            return str(p)
+        return buf.value if n else str(p)
+
+    def test_short_name_child_not_treated_as_escape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            long_root = root.resolve()
+            short_root = Path(self._short_name(root))
+            if os.path.normcase(str(short_root)) == os.path.normcase(str(long_root)):
+                self.skipTest("当前卷未生成 8.3 短名")
+            # 两种写法指向同一目录
+            self.assertEqual(paths.path_key(root), paths.path_key(short_root))
+            # 还没落盘的新文件：旧实现这里会误判越界
+            child_short = short_root / "portable_config" / "scripts" / "new.lua"
+            child_long = long_root / "portable_config" / "scripts" / "new.lua"
+            self.assertTrue(installer.inside_root(long_root, child_short))
+            self.assertTrue(installer.inside_root(short_root, child_long))
+            self.assertTrue(loader.inside_roots(child_short, [long_root]))
+            self.assertTrue(installer._dirs_have_no_symlink(long_root, child_short))
+            # 越界仍然必须被拒
+            self.assertFalse(installer.inside_root(long_root, long_root.parent / "other.lua"))
+            self.assertFalse(loader.inside_roots(long_root.parent / "other.lua", [long_root]))
 
 
 if __name__ == "__main__":

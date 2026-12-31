@@ -16,10 +16,12 @@
 为什么单独处理 [小节]：mpv 的 `[name]` 是 profile，里面的选项只在条件满足时生效。
 把它们当全局选项读进来、再写回去，等于悄悄改了播放行为 —— 这里一律分开对待。
 """
+import os
 from pathlib import Path
 import re as _re
 
 from .i18n import T
+from .paths import canonical_path, path_key
 
 from . import textio
 from .schema import (
@@ -216,30 +218,33 @@ def inside_roots(path, roots):
     """
     if roots is None:
         return True
-    try:
-        p = Path(path).resolve()
-    except (OSError, ValueError):
+    p_key = path_key(path)
+    if p_key is None:
         return False
     for root in roots:
         if root is None or (isinstance(root, str) and not root.strip()):
             continue
         if isinstance(root, Path) and not root.parts:   # Path("") / Path(".") = CWD
             continue
-        try:
-            r = Path(root).resolve()
-        except (OSError, ValueError):
+        r_key = path_key(root)
+        if r_key is None:
             continue
-        if p == r:
+        if p_key == r_key:
             return True
-        try:
-            p.relative_to(r)
+        # 用比较键做前缀判定并卡分隔符边界（避免 C:\foo 误配 C:\foobar）；
+        # 统一走 path_key 可展开 8.3 短名并做 Windows 大小写折叠。
+        prefix = r_key if r_key.endswith(os.sep) else r_key + os.sep
+        if p_key.startswith(prefix):
             return True
-        except ValueError:
-            continue
     return False
 
 
 _inside_roots = inside_roots  # 兼容旧调用方
+
+
+def _canon(p):
+    """规整路径（展开 8.3 短名与符号链接）；极端情况退回 resolve()。"""
+    return canonical_path(p) or Path(p).resolve()
 
 
 def resolve_include_path(target, base_dir, root_dir):
@@ -251,18 +256,18 @@ def resolve_include_path(target, base_dir, root_dir):
     if low.startswith("~~desktop/") or low.startswith("~~home/"):
         return None                       # 不是配置文件，跳过
     if t.startswith("~~/"):
-        return (Path(root_dir) / t[3:]).resolve()
+        return _canon(Path(root_dir) / t[3:])
     if t.startswith("~~"):
-        return (Path(root_dir) / t[2:].lstrip("/\\")).resolve()
+        return _canon(Path(root_dir) / t[2:].lstrip("/\\"))
     # issue #53：mpv 的 `~/` 是用户主目录，不是配置目录里的字面 "~" 子目录
     if t.startswith("~/") or t.startswith("~\\"):
-        return (Path.home() / t[2:]).resolve()
+        return _canon(Path.home() / t[2:])
     if t == "~":
-        return Path.home().resolve()
+        return _canon(Path.home())
     p = Path(t)
     if not p.is_absolute():
         p = Path(base_dir) / p
-    return p.resolve()
+    return _canon(p)
 
 
 def load_chain(path, root_dir=None, _seen=None, _depth=0, roots=None):
@@ -272,7 +277,7 @@ def load_chain(path, root_dir=None, _seen=None, _depth=0, roots=None):
     `roots` 给定时，**每一跳**（含入口文件）都必须落在根集合内，越界的 include
     不读、不展开，并在首节点的 missing 里标 `blocked=True` 供调用方核对。
     """
-    p = Path(path).resolve()
+    p = _canon(path)
     if _seen is None:
         _seen = set()
     nodes = []
@@ -287,7 +292,7 @@ def load_chain(path, root_dir=None, _seen=None, _depth=0, roots=None):
     tf = textio.read(p)
     if tf is None:
         return nodes, len(_seen)
-    root = Path(root_dir).resolve() if root_dir else p.parent
+    root = _canon(root_dir) if root_dir else p.parent
     data = parse_config_text(tf.text)
     nodes.append({
         "path": str(p),

@@ -396,8 +396,8 @@ fn shutdown_backend() {
         if exited {
             // 子进程已退但 stdout 管道里可能还有未读响应：先给读线程一小段时间排空，
             // 避免把成功落盘的写操作误报成失败；排不空才兜底唤醒。
-            let drain_until = *exited_deadline
-                .get_or_insert_with(|| Instant::now() + SHUTDOWN_EXIT_DRAIN);
+            let drain_until =
+                *exited_deadline.get_or_insert_with(|| Instant::now() + SHUTDOWN_EXIT_DRAIN);
             if Instant::now() >= drain_until {
                 break;
             }

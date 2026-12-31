@@ -21,7 +21,7 @@ from pathlib import Path
 
 from . import loader, textio
 from .i18n import T, get_lang
-from .paths import data_dir
+from .paths import canonical_path, data_dir
 
 # 内置键位表分组名的英/德对照（#58）。全库只有这 5 个去重值；缺键按 de→en→zh 回退。
 LABEL_EN = {
@@ -277,12 +277,13 @@ def resolve_input_files(target, roots=None):
                                          "input-conf in mpv.conf")
     except Exception:
         pass
-    default = base / "input.conf"
+    default = _canon(base / "input.conf")
     if default.is_file() and loader.inside_roots(default, roots):
         active.append(default)
         source = source or T("默认的 input.conf", "The default input.conf",
                              "Die Standard-datei input.conf")
     for p in sorted(base.glob("input*.conf")):
+        p = _canon(p)
         if loader.inside_roots(p, roots):
             available.append(p)
     for p in active:
@@ -297,12 +298,17 @@ def resolve_input_files(target, roots=None):
     return {"active": uniq, "available": available, "source": source}
 
 
+def _canon(p):
+    """规整成统一写法（展开 8.3 短名 / 符号链接），解析失败退回原路径。"""
+    return canonical_path(p) or Path(p)
+
+
 def _resolve_conf_path(value, base):
     v = str(value).strip().strip('"').strip("'")
     if v.startswith("~~/"):
-        return (Path(base) / v[3:]).resolve()
+        return _canon(Path(base) / v[3:])
     p = Path(v)
-    return p if p.is_absolute() else (Path(base) / v).resolve()
+    return _canon(p if p.is_absolute() else Path(base) / v)
 
 
 def load_keymap(target, roots=None):
