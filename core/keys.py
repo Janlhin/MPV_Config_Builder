@@ -270,7 +270,7 @@ def resolve_input_files(target, roots=None):
         if conf:
             for part in loader.split_mpv_list(conf):
                 p = _resolve_conf_path(part, base)
-                if loader._inside_roots(p, roots):
+                if loader.inside_roots(p, roots):
                     active.append(p)
                     source = source or T("mpv.conf 里的 input-conf",
                                          "input-conf set in mpv.conf",
@@ -278,12 +278,12 @@ def resolve_input_files(target, roots=None):
     except Exception:
         pass
     default = base / "input.conf"
-    if default.is_file() and loader._inside_roots(default, roots):
+    if default.is_file() and loader.inside_roots(default, roots):
         active.append(default)
         source = source or T("默认的 input.conf", "The default input.conf",
                              "Die Standard-datei input.conf")
     for p in sorted(base.glob("input*.conf")):
-        if loader._inside_roots(p, roots):
+        if loader.inside_roots(p, roots):
             available.append(p)
     for p in active:
         if p not in available:

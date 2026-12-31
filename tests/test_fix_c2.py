@@ -341,6 +341,22 @@ class Issue68ToolsTest(unittest.TestCase):
                     self.assertEqual(gen_compliance.main(["--check"]), 1)
                 self.assertIn("mismatch: LICENSE", buf2.getvalue())
 
+    def test_gen_compliance_check_covers_prose_ledger(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.assertEqual(gen_compliance.check_ledger(), 0)
+        self.assertIn("ledger: OK", buf.getvalue())
+        with tempfile.TemporaryDirectory() as d:
+            ledger = Path(d) / "third-party.md"
+            ledger.write_text(
+                gen_compliance.LEDGER.read_text(encoding="utf-8").replace(
+                    "8,926", "8,925", 1), encoding="utf-8")
+            with mock.patch.object(gen_compliance, "LEDGER", ledger):
+                buf2 = io.StringIO()
+                with redirect_stdout(buf2):
+                    self.assertEqual(gen_compliance.main(["--check"]), 1)
+                self.assertIn("ledger mismatch:", buf2.getvalue())
+
 
 class Issue68DataAndDocsTest(unittest.TestCase):
     def test_commands_sig_field_is_consistent(self):

@@ -208,8 +208,12 @@ MAX_INCLUDE_DEPTH = 8
 MAX_INCLUDE_FILES = 24
 
 
-def _inside_roots(path, roots):
-    """path 是否落在 roots 任一根内；roots=None 表示不限制（兼容旧调用）。"""
+def inside_roots(path, roots):
+    """path 是否落在 roots 任一根内；roots=None 表示不限制（兼容旧调用）。
+
+    空/空白 root 一律跳过：`Path("")` 会解析成当前工作目录，若参与判定会造成
+    fail-open（任意相对路径都被当成白名单内）。跨模块统一使用这个公开函数。
+    """
     if roots is None:
         return True
     try:
@@ -217,6 +221,10 @@ def _inside_roots(path, roots):
     except (OSError, ValueError):
         return False
     for root in roots:
+        if root is None or (isinstance(root, str) and not root.strip()):
+            continue
+        if isinstance(root, Path) and not root.parts:   # Path("") / Path(".") = CWD
+            continue
         try:
             r = Path(root).resolve()
         except (OSError, ValueError):
@@ -229,6 +237,9 @@ def _inside_roots(path, roots):
         except ValueError:
             continue
     return False
+
+
+_inside_roots = inside_roots  # 兼容旧调用方
 
 
 def resolve_include_path(target, base_dir, root_dir):
@@ -267,7 +278,7 @@ def load_chain(path, root_dir=None, _seen=None, _depth=0, roots=None):
     nodes = []
     if _depth > MAX_INCLUDE_DEPTH or len(_seen) >= MAX_INCLUDE_FILES:
         return nodes, len(_seen)
-    if roots is not None and not _inside_roots(p, roots):
+    if roots is not None and not inside_roots(p, roots):
         return nodes, len(_seen)
     if p in _seen or not p.is_file():
         return nodes, len(_seen)
@@ -308,10 +319,10 @@ def load_chain(path, root_dir=None, _seen=None, _depth=0, roots=None):
         # issue #53：`~~/../../x.conf` 会越过配置根目录；给出可见 warning
         # （roots 给定时由下面的白名单直接拦下，不读越界文件）。
         if target.lstrip('"').strip("'").lower().startswith("~~") \
-                and not _inside_roots(child, [root]):
+                and not inside_roots(child, [root]):
             nodes[0].setdefault("include_warnings", []).append(
                 f"include 目标 {target} 越过了 ~~ 配置根目录（{root}），请确认是否为预期路径。")
-        if roots is not None and not _inside_roots(child, roots):
+        if roots is not None and not inside_roots(child, roots):
             nodes[0]["missing"].append({"target": target, "path": str(child),
                                         "blocked": True})
             continue

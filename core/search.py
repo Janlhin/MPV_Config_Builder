@@ -108,10 +108,10 @@ def _scripts(target, needle, roots=None):
     for sub, label in (("scripts", T("脚本", "Scripts", "Skripte")),
                        ("script-opts", T("脚本配置", "Script options", "Skriptoptionen"))):
         d = base / sub
-        if not loader._inside_roots(d, roots) or not d.is_dir():
+        if not loader.inside_roots(d, roots) or not d.is_dir():
             continue
         for p in sorted(d.iterdir()):
-            if not loader._inside_roots(p, roots):
+            if not loader.inside_roots(p, roots):
                 continue
             if not p.is_file() or not _hit(p.name, needle):
                 continue

@@ -11,6 +11,7 @@
 """
 import http.client
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -91,13 +92,28 @@ class ResolveInputFilesRootsTest(unittest.TestCase):
         info = keys.resolve_input_files(self.base)
         self.assertIn(self.secret.resolve(), info["active"])
 
-    def test_windows_case_and_drive_difference_in_roots(self):
-        """roots 大小写 / 盘符与路径不同也能正确判定越界。"""
+    def test_case_and_drive_difference_in_roots(self):
+        """roots 大小写 / 盘符与写法不同也能正确判定越界（跨平台语义等价）。"""
         self._set_input_conf("~~/../../victim/secret.conf")
-        lower_base = str(self.base).lower().replace("c:", "C:")
-        info = keys.resolve_input_files(self.base, roots=[lower_base])
+        raw = str(self.base)
+        # 1) 同一目录的等价写法（POSIX / Windows 都成立）：末尾多余 `.` 分量
+        equivalent = os.path.join(raw, ".")
+        self.assertEqual(os.path.normcase(Path(equivalent).resolve()),
+                         os.path.normcase(Path(raw).resolve()))
+        info = keys.resolve_input_files(self.base, roots=[equivalent])
         self.assertNotIn(self.secret.resolve(), info["active"])
         self.assertIn((self.base / "input.conf").resolve(), info["active"])
+
+        # 2) 大小写/盘符语义按平台区分：Windows 不敏感，POSIX 敏感
+        flipped = raw[:1].lower() + raw[1:].upper() if raw[:1].isalpha() else raw.upper()
+        info = keys.resolve_input_files(self.base, roots=[flipped])
+        self.assertNotIn(self.secret.resolve(), info["active"])
+        if os.name == "nt":
+            self.assertEqual(os.path.normcase(flipped), os.path.normcase(raw))
+            self.assertIn((self.base / "input.conf").resolve(), info["active"])
+        else:
+            self.assertNotEqual(os.path.normcase(flipped), os.path.normcase(raw))
+            self.assertNotIn((self.base / "input.conf").resolve(), info["active"])
 
 
 class PromoteNameGuardTest(unittest.TestCase):
@@ -120,10 +136,15 @@ class PromoteNameGuardTest(unittest.TestCase):
         self.assertFalse(evil.exists(), "越界文件被写出")
 
     def test_rejects_windows_absolute_name(self):
+        """Windows 盘符绝对路径（POSIX 上为含反斜杠的非法文件名）被拒绝且不落盘。"""
         r = keys.promote_to_user_file(self.base, ROWS, name="C:\\evil.conf")
         self.assertFalse(r["ok"])
         self.assertTrue(r["detail"])
-        self.assertFalse(Path("C:/evil.conf").exists(), "绝对路径文件被写出")
+        if os.name == "nt":
+            self.assertFalse(Path("C:/evil.conf").exists(), "绝对路径文件被写出")
+        else:
+            self.assertFalse((self.base / "C:\\evil.conf").exists(), "非法文件名被写出")
+        self.assertFalse((self.base.parent / "evil.conf").exists())
 
     def test_rejects_other_unsafe_names(self):
         for name in ("", ".", "..", "sub/evil.conf", "sub\\evil.conf", 123):
@@ -289,7 +310,8 @@ class ApiKeysGuardTest(unittest.TestCase):
                 self.assertFalse(data["ok"], text[:300])
                 self.assertTrue(data.get("detail"))
         self.assertFalse((self.target.parent / "evil.conf").exists())
-        self.assertFalse(Path("C:/evil.conf").exists())
+        if os.name == "nt":
+            self.assertFalse(Path("C:/evil.conf").exists())
 
     def test_api_keys_promote_accepts_normal_name(self):
         status, text = self.post("/api/keys/promote", {

@@ -29,6 +29,23 @@ CARGO = SRC / "Cargo.toml"
 MAINRS = SRC / "src" / "main.rs"
 CAPS = SRC / "capabilities" / "default.json"
 
+# 退出宽限的唯一断言源（tests/test_fix_b3.py 复用同一上下界与解析）
+SHUTDOWN_GRACE_MIN_MS = 1500
+SHUTDOWN_GRACE_MAX_MS = 2000
+_SHUTDOWN_GRACE_RE = re.compile(
+    r"const SHUTDOWN_GRACE: Duration = Duration::from_millis\((\d+)\)")
+
+
+def assert_bounded_shutdown_grace(testcase, src):
+    """核验 SHUTDOWN_GRACE 在 [MIN, MAX] 毫秒内，返回实测毫秒数。"""
+    m = _SHUTDOWN_GRACE_RE.search(src)
+    testcase.assertIsNotNone(m, "找不到 SHUTDOWN_GRACE 定义")
+    ms = int(m.group(1))
+    # 宽限要够在途写操作收尾（300ms 会打断备份 / 原子替换 mpv.conf），但必须有上限
+    testcase.assertGreaterEqual(ms, SHUTDOWN_GRACE_MIN_MS)
+    testcase.assertLessEqual(ms, SHUTDOWN_GRACE_MAX_MS)
+    return ms
+
 
 def _conf():
     return json.loads(CONF.read_text(encoding="utf-8"))
@@ -156,9 +173,7 @@ class ShutdownTest(unittest.TestCase):
     def test_waits_for_pending_writes_with_bounded_grace(self):
         """退出宽限不能短于 1.5s，且必须轮询等在途写请求收尾再兜底 kill。"""
         src = _mainrs()
-        m = re.search(r"const SHUTDOWN_GRACE: Duration = Duration::from_millis\((\d+)\)", src)
-        self.assertIsNotNone(m)
-        self.assertGreaterEqual(int(m.group(1)), 1500)
+        assert_bounded_shutdown_grace(self, src)
         shutdown = src[src.index("fn shutdown_backend()"):src.index("fn kill_and_wait")]
         self.assertIn("set_backend_dead", shutdown)   # 拒绝新请求，但不清空 pending
         self.assertIn("pending", shutdown)

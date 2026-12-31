@@ -41,6 +41,9 @@ const SHUTDOWN_GRACE: Duration = Duration::from_millis(1500);
 const SHUTDOWN_IDLE_GRACE: Duration = Duration::from_millis(300);
 /// 退出等待的轮询间隔。
 const SHUTDOWN_POLL: Duration = Duration::from_millis(20);
+/// 子进程已退出后，额外留给 stdout 读线程排空管道缓冲的时长。
+/// 后端可能把响应写进管道就立刻退出了，直接唤醒 pending 会把已落盘的写操作误报成失败。
+const SHUTDOWN_EXIT_DRAIN: Duration = Duration::from_millis(150);
 
 struct Backend {
     stdin: Mutex<Option<ChildStdin>>,
@@ -358,13 +361,14 @@ fn call_backend(req: Value) -> Value {
     }
 }
 
-/// 先礼后兵：关 stdin 让后端读到 EOF 自己退，轮询等在途请求清空 + 子进程自然退出；
-/// 超过宽限仍未退才 kill + wait。
+/// 先礼后兵：关 stdin 让后端读到 EOF 自己退，每轮轮询等在途请求清空 + 子进程自然退出；
+/// 超过宽限（或子进程已退但管道缓冲仍排不空）才兜底唤醒 pending 并 kill + wait。
 ///
 /// 不清空 pending：call_backend 在写 stdin 前就把请求登记进去，stdout 读线程在
 /// 收到响应后才移除；后端是逐行串行处理的，关管道后仍会把已入队的请求一条条做完。
-/// 因此 pending 清空 = 后端没有正在备份 / 原子替换 mpv.conf 的写操作，此时兜底
-/// kill 才不会打断写入。宽限有上限（1500ms），避免卡死退出，也不做纯异步等待。
+/// 因此 pending 清空 = 后端没有正在备份 / 原子替换 mpv.conf 的写操作，应尽早结束退出流程；
+/// 若宽限内没清空，说明后端可能卡住或已中断，最终仍会兜底 kill + wait（可能打断在途写操作）。
+/// 宽限有上限（1500ms），避免卡死退出，也不做纯异步等待。
 fn shutdown_backend() {
     let be = backend();
     set_backend_dead("后端已关闭"); // 拒绝新请求，但保留 pending 供下面轮询
@@ -376,7 +380,12 @@ fn shutdown_backend() {
         SHUTDOWN_GRACE
     };
     let deadline = Instant::now() + grace;
+    let mut exited_deadline: Option<Instant> = None;
     loop {
+        // 每 20ms 复查：pending 清空即提前结束，不必等后端晚退白耗宽限
+        if be.pending.lock().unwrap().is_empty() {
+            break;
+        }
         let exited = {
             let mut guard = be.child.lock().unwrap();
             match guard.as_mut() {
@@ -384,13 +393,20 @@ fn shutdown_backend() {
                 None => true,
             }
         };
-        if exited || Instant::now() >= deadline {
+        if exited {
+            // 子进程已退但 stdout 管道里可能还有未读响应：先给读线程一小段时间排空，
+            // 避免把成功落盘的写操作误报成失败；排不空才兜底唤醒。
+            let drain_until = *exited_deadline
+                .get_or_insert_with(|| Instant::now() + SHUTDOWN_EXIT_DRAIN);
+            if Instant::now() >= drain_until {
+                break;
+            }
+        } else if Instant::now() >= deadline {
             break;
         }
-        // 每 20ms 复查：在途请求未清空时绝不 kill（可能正写 mpv.conf）
         thread::sleep(SHUTDOWN_POLL);
     }
-    // 兜底唤醒宽限耗尽后仍挂着的 pending（不让调用方等满 120s）
+    // 兜底唤醒宽限耗尽 / 管道排空失败后仍挂着的 pending（不让调用方等满 120s）
     mark_backend_dead("后端已关闭".to_string());
     if let Some(child) = be.child.lock().unwrap().take() {
         kill_and_wait(child);

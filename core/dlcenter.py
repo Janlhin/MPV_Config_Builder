@@ -988,22 +988,34 @@ def uninstall(target, item_id, force=False):
             "backup": str(backup) if backup else ""}
 
 
-def _probe_url(url, timeout):
+def _probe_url(url, timeout, deadline=None):
     """HEAD 探测；上游不支持 HEAD（405 / 501）时退回 GET 只取响应头。
 
     两种请求都**必须**走 `net.http_open` —— 全项目唯一的 HTTP 出口，
     带协议白名单与 `_StrictRedirectHandler`（重定向也不许跳到 file:// 等）。
-    返回 (status, Content-Length, method)。
+    `deadline` 为单调时钟绝对时刻：HEAD 与 GET 降级共享同一剩余预算，
+    避免降级后预算翻倍（最坏 4×per）。返回 (status, Content-Length, method)。
     """
     import urllib.error
 
+    def budget():
+        if deadline is None:
+            return float(timeout)
+        return min(float(timeout), max(0.0, deadline - time.monotonic()))
+
     try:
-        with http_open(url, method="HEAD", timeout=timeout) as resp:
+        left = budget()
+        if left <= 0:
+            raise TimeoutError("probe deadline exhausted")
+        with http_open(url, method="HEAD", timeout=left) as resp:
             return resp.status, resp.headers.get("Content-Length"), "HEAD"
     except urllib.error.HTTPError as e:
         if e.code not in (405, 501):
             raise
-        with http_open(url, method="GET", timeout=timeout) as resp:
+        left = budget()
+        if left <= 0:
+            raise TimeoutError("probe deadline exhausted") from e
+        with http_open(url, method="GET", timeout=left) as resp:
             return resp.status, resp.headers.get("Content-Length"), "GET"
 
 
@@ -1028,6 +1040,7 @@ def check_links(kind="", timeout=15, total_budget=None):
         entry = {"id": item["id"], "name": item["name"], "ok": False,
                  "status": 0, "detail": "", "url": item["url"]}
         per = float(timeout)
+        deadline = None
         if total_budget is not None:
             left = float(total_budget) - (time.monotonic() - started)
             if left <= 0:
@@ -1037,14 +1050,18 @@ def check_links(kind="", timeout=15, total_budget=None):
             # 剩余条目均分预算，每条再留一半给 connect/read 两段；
             # 即使每条都瞬间返回，所有 timeout 之和也不超过总预算的一半。
             per = min(per, max(0.5, left / (2 * (len(items) - idx))))
+            deadline = time.monotonic() + per
         try:
             ensure_http_url(item["url"])
-            status, size, method = _probe_url(item["url"], per)
+            status, size, method = _probe_url(item["url"], per, deadline=deadline)
             entry["status"] = status
             entry["ok"] = 200 <= status < 400
             entry["detail"] = f"{status}" + (f" · {size} B" if size else "")
+            entry["method"] = method
             if method == "GET":
-                entry["detail"] += "（HEAD 不支持，已用 GET 校验）"
+                entry["detail"] += T("（HEAD 不支持，已用 GET 校验）",
+                                     " (HEAD unsupported; verified with GET)",
+                                     " (HEAD nicht unterstützt; mit GET geprüft)")
         except urllib.error.HTTPError as e:
             entry["status"] = e.code
             entry["detail"] = f"{e.code} {e.reason}"

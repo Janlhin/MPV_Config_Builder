@@ -6,10 +6,14 @@ Rust 侧无法在本机编译（无 cargo/rustc），这里只做控制流关键
 """
 import json
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from tests.test_tauri_preview import assert_bounded_shutdown_grace  # noqa: E402
+
 LAUNCHER = ROOT / "scripts" / "启动.ps1"
 MAIN_RS = ROOT / "tauri" / "src-tauri" / "src" / "main.rs"
 CARGO_TOML = ROOT / "tauri" / "src-tauri" / "Cargo.toml"
@@ -55,11 +59,8 @@ class Issue64RustBridgeTest(unittest.TestCase):
         self.assertNotIn("reader.lines()", self.src)
 
     def test_shutdown_grace_and_reap(self):
-        m = re.search(r"SHUTDOWN_GRACE: Duration = Duration::from_millis\((\d+)\)", self.src)
-        self.assertIsNotNone(m)
-        # 宽限要够在途写操作收尾（300ms 会打断备份/原子替换 mpv.conf），但必须有上限
-        self.assertGreaterEqual(int(m.group(1)), 1500)
-        self.assertLessEqual(int(m.group(1)), 2000)
+        # 上下界与正则收敛到 test_tauri_preview.assert_bounded_shutdown_grace
+        assert_bounded_shutdown_grace(self, self.src)
         shutdown = self.src.split("fn shutdown_backend", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("pending", shutdown)
         self.assertIn("SHUTDOWN_POLL", shutdown)

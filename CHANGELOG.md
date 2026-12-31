@@ -37,3 +37,15 @@ the project’s single `VERSION` source.
   ledger (the archived `MANIFEST.md` keeps the historical values).
 - Explicit `truncate(false)` on the Tauri instance-lock file (no behavior
   change; satisfies `clippy::suspicious_open_options`).
+- Tauri shutdown: restored a bounded 1.5 s grace that polls in-flight requests
+  before killing and reaping the Python backend, so closing the window no longer
+  interrupts `mpv.conf` backups or atomic replacements; idle shutdown keeps a
+  300 ms grace.
+- Path guard follow-up: `/api/keys`, `/api/keys/promote` and `/api/search` now
+  enforce the trusted-directory whitelist on `input-conf` expansion, keybinding
+  names and script results, blocking absolute and `~~/` traversal reads/writes.
+- Download link checks: `check_links` routes every HEAD/GET probe through
+  `net.http_open` (protocol whitelist and strict redirects), falls back to GET
+  when upstream rejects HEAD, and reports sub-check timeouts and exit codes.
+- Config validation: reject unbalanced quotes in option values and return
+  readable API errors instead of 500s for invalid preview/apply input.

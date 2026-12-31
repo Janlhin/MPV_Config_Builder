@@ -50,7 +50,9 @@ from core.writer import (          # noqa: E402
     merge_into_file, apply_params_to_lines, apply_state_to_lines, read_text,
     write_lines, backup_file,
 )
-from core.loader import load_config_file, parse_config_text, effective_config, load_chain  # noqa: E402
+from core.loader import (                                    # noqa: E402
+    load_config_file, parse_config_text, effective_config, load_chain, inside_roots,
+)
 from core.analyze import active_values_from_parsed      # noqa: E402
 from core import textio                                     # noqa: E402
 
@@ -198,6 +200,36 @@ def api_presets():
     return out
 
 
+def _check_config_payload(body):
+    """配置预览/写入入口的类型校验；合法返回 None，否则返回可读中文错误。
+
+    前端 JSON 的 state / note / rows 可能是任意类型，直接透传给 core 会冒成
+    AttributeError / TypeError 被 dispatch 兜成 500。
+    """
+    if not isinstance(body, dict):
+        body = {}
+    state = body.get("state")
+    if state is None:
+        state = {}
+    if not isinstance(state, dict):
+        return {"ok": False, "detail": "state 不是对象"}
+    for key, want, label in (
+            ("values", dict, "对象"), ("disable", list, "数组"),
+            ("shaders", list, "数组"), ("shader_appends", list, "数组"),
+            ("vf_filters", list, "数组"), ("vf_append_filters", list, "数组"),
+            ("af_filters", list, "数组"), ("profiles", list, "数组")):
+        val = state.get(key)
+        if val is not None and not isinstance(val, want):
+            return {"ok": False, "detail": f"state.{key} 不是{label}"}
+    note = body.get("note")
+    if note is not None and not isinstance(note, str):
+        return {"ok": False, "detail": "note 必须是字符串"}
+    rows = body.get("rows")
+    if rows is not None and not isinstance(rows, list):
+        return {"ok": False, "detail": "rows 不是数组"}
+    return None
+
+
 def _basic_build(body):
     """按基础模式的选择算出参数与 shader 路径。"""
     target = _resolve_target(body)
@@ -222,6 +254,9 @@ def _basic_build(body):
 
 
 def api_basic_preview(body):
+    err = _check_config_payload(body)
+    if err:
+        return err
     try:
         target, preset, params, picked, missing, paths = _basic_build(body)
         if not target:
@@ -239,17 +274,20 @@ def api_basic_preview(body):
                 "picked": picked, "missing": missing, "note": preset["note"],
                 "params": params, "shader_paths": paths,
                 "file": str(target / INCLUDE_FILENAME)}
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, TypeError, AttributeError, KeyError) as e:
         return {"ok": False, "detail": f"预览失败：{e}"}
 
 
 def api_basic_apply(body):
-    target, preset, params, picked, missing, _paths = _basic_build(body)
-    if not target or not Path(target).is_dir():
-        return {"ok": False,
-                "detail": _LAST_TARGET_ERROR or "还没选择 mpv 配置目录，已取消写入"}
-    mode = body.get("write_mode") or WRITE_MODE_INCLUDE
+    err = _check_config_payload(body)
+    if err:
+        return err
     try:
+        target, preset, params, picked, missing, _paths = _basic_build(body)
+        if not target or not Path(target).is_dir():
+            return {"ok": False,
+                    "detail": _LAST_TARGET_ERROR or "还没选择 mpv 配置目录，已取消写入"}
+        mode = body.get("write_mode") or WRITE_MODE_INCLUDE
         if mode == WRITE_MODE_MERGE:
             changes, backup = merge_into_file(target / "mpv.conf", params)
             detail = f"已合并 {len(changes)} 处改动到 mpv.conf"
@@ -262,7 +300,7 @@ def api_basic_apply(body):
             detail += "，并在 mpv.conf 追加了 include 行" if changed else f"，{msg}"
             if backup or main_backup:
                 detail += "（原文件已备份）"
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, TypeError, AttributeError, KeyError) as e:
         return {"ok": False, "detail": f"写入失败：{e}"}
     if missing:
         detail += f"；本机缺少 shader：{'、'.join(missing)}（已跳过）"
@@ -520,7 +558,7 @@ def _resolve_target(body):
             _LAST_TARGET_ERROR = why
             return None
         p = p.resolve()
-        if not _inside(p, roots):
+        if not inside_roots(p, roots):
             _LAST_TARGET_ERROR = "目标目录未登记为可信目录，请先在界面里选择该目录"
             return None
         _LAST_TARGET_ERROR = ""
@@ -528,7 +566,7 @@ def _resolve_target(body):
     found = find_lazy_pc()
     if found:
         p = Path(found).resolve()
-        if _looks_safe_target(p)[0] and _inside(p, roots):
+        if _looks_safe_target(p)[0] and inside_roots(p, roots):
             _LAST_TARGET_ERROR = ""
             return p
     _LAST_TARGET_ERROR = "还没选择 mpv 配置目录"
@@ -632,6 +670,9 @@ def api_config_load(body):
 
 def _preview_config(body):
     """根据状态算出要写入的文本；merge 模式额外给出「合并后的完整文件」。"""
+    err = _check_config_payload(body)
+    if err:
+        return err
     try:
         state = body.get("state") or {}
         target = _resolve_target(body)
@@ -667,14 +708,17 @@ def _preview_config(body):
                 "file": str(Path(target) / INCLUDE_FILENAME), "text": text,
                 "changes": [], "issues": issues, "conflicts": conflicts,
                 "summary": describe_state(state)}
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, TypeError, AttributeError, KeyError) as e:
         # build_config_text / apply_state_to_lines 会经 schema.format_option_value
         # 对非法键名、控制字符与失衡引号抛 ValueError —— API 边界要回可读提示，
-        # 不能让 dispatch 兜成 500。
+        # 不能让 dispatch 兜成 500；类型异常同理在入口与这里双重兜住。
         return {"ok": False, "detail": f"预览失败：{e}"}
 
 
 def _apply_config(body):
+    err = _check_config_payload(body)
+    if err:
+        return err
     state = body.get("state") or {}
     target = _resolve_target(body)
     if not target or not Path(target).is_dir():
@@ -710,7 +754,7 @@ def _apply_config(body):
             for b in (backup, main_backup):
                 if b:
                     backs.append(str(b))
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, TypeError, AttributeError, KeyError) as e:
         # 与 _preview_config 同理：非法选项键/值在落盘前抛 ValueError，
         # 不该让用户拿到 500。
         return {"ok": False, "detail": f"写入失败：{e}"}
@@ -724,33 +768,6 @@ def api_config_preview(body):
 
 def api_config_apply(body):
     return _apply_config(body)
-
-
-def _inside(path, roots):
-    """path 是否落在 roots 里的任意一个目录内（防越界读写）。
-
-    用 Path.resolve() + relative_to 做真正的路径比较 —— 以前静态目录用的是
-    字符串 startswith，那是错的做法（/a/static_evil 会通过 /a/static 的前缀检查）。
-    """
-    try:
-        target = Path(path).resolve()
-    except (OSError, ValueError):
-        return False
-    for root in roots:
-        if not root:
-            continue
-        try:
-            r = Path(root).resolve()
-        except (OSError, ValueError):
-            continue
-        if target == r:
-            return True
-        try:
-            target.relative_to(r)
-            return True
-        except ValueError:
-            continue
-    return False
 
 
 def _saved_targets():
@@ -788,7 +805,7 @@ def _require_inside(path, roots=None, label="文件", max_bytes=_MAX_TEXT_BYTES)
     """统一路径守卫：越出白名单或超过大小上限就返回错误 dict，否则返回 None（issue #34）。"""
     if roots is None:
         roots = _allowed_write_roots()
-    if not path or not _inside(path, roots):
+    if not path or not inside_roots(path, roots):
         return {"ok": False,
                 "detail": f"只允许读写目标配置目录里的{label}（安全限制）。"
                           "要操作别处的文件，请先在界面里选择该目录。"}
@@ -870,6 +887,8 @@ def api_keys_save(body):
     rows = body.get("rows")
     if not path or not isinstance(rows, list):
         return {"ok": False, "detail": "缺少 path 或 rows"}
+    if any(not isinstance(r, dict) for r in rows):
+        return {"ok": False, "detail": "rows 里的每一项必须是对象"}
     bad = [r for r in rows if r.get("kind") == "bind"
            and r.get("enabled") and not str(r.get("cmd", "")).strip()]
     if bad:
@@ -895,6 +914,8 @@ def api_keys_promote(body):
     rows = body.get("rows")
     if not isinstance(rows, list) or not rows:
         return {"ok": False, "detail": "缺少 rows（要保存的键位表内容）"}
+    if any(not isinstance(r, dict) for r in rows):
+        return {"ok": False, "detail": "rows 里的每一项必须是对象"}
     name = str(body.get("name") or "").strip() or None
     dest = Path(target) / name if name else Path(target)
     err = _require_inside(dest, label="按键文件")
@@ -997,11 +1018,11 @@ def api_report(body):
     """配置体检报告：完整版分析（上传文本或指定文件都行）。"""
     path = str(body.get("path", "") or "").strip()
     text = body.get("text")
+    roots = _allowed_write_roots()
     if path:
         p = Path(path)
         if not p.is_file():
             return {"ok": False, "detail": f"找不到文件：{path}"}
-        roots = _allowed_write_roots()
         err = _require_inside(p, roots=roots, label="文件")
         if err:
             return err
@@ -1012,7 +1033,8 @@ def api_report(body):
                     "detail": "include 链指向目标配置目录之外，拒绝读取（安全限制）。"}
     if not path and not text:
         return {"ok": False, "detail": "既没有 path 也没有 text"}
-    return build_report(path=path or None, text=text, name=body.get("name") or None)
+    return build_report(path=path or None, text=text, name=body.get("name") or None,
+                        roots=roots)
 
 
 def api_vpy_fuse(body):
@@ -1811,7 +1833,7 @@ class Handler(BaseHTTPRequestHandler):
             path = "/app.html"
         target = (STATIC / path.lstrip("/")).resolve()
         # 用真正的路径包含判断，不用字符串前缀（/a/static_evil 会骗过 /a/static 的前缀检查）
-        if not _inside(target, [STATIC]) or not target.is_file():
+        if not inside_roots(target, [STATIC]) or not target.is_file():
             return self._send(404, "not found", "text/plain; charset=utf-8")
         ctype = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):

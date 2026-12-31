@@ -12,6 +12,7 @@ Usage:
 import argparse
 from pathlib import Path
 import hashlib
+import re
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -27,6 +28,9 @@ FILES = (
     "data/_mpv_options_raw.txt",
 )
 SUMS = ROOT / "docs" / "compliance" / "SHA256SUMS"
+LEDGER = ROOT / "docs" / "compliance" / "third-party.md"
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_SLICE = re.compile(r"^(first|last) ([\d,]+) bytes$")
 
 
 def sha256(path: Path) -> str:
@@ -53,6 +57,70 @@ def parse_sums(text: str) -> dict:
                 size = int(tail[0])
         out[parts[1]] = (parts[0], size)
     return out
+
+
+def _cell(text: str) -> str:
+    return text.strip().strip("*").strip().strip("`").strip()
+
+
+def check_ledger() -> int:
+    """校验散文台账 `third-party.md` 的字节数 / SHA-256 与实际文件一致。
+
+    同时核对整文件行与 `first/last N bytes` 切片行；`—` 行（运行时下载清单）
+    没有本地哈希，跳过。返回问题数，不写盘。
+    """
+    if not LEDGER.is_file():
+        print(f"missing: {LEDGER.relative_to(ROOT)}")
+        return 1
+    errors, rows = 0, 0
+    full_rows = set()
+    current_rel = None
+    for line in LEDGER.read_text(encoding="utf-8").splitlines():
+        if not line.startswith("|"):
+            continue
+        cells = [_cell(c) for c in line.strip().strip("|").split("|")]
+        if len(cells) < 6:
+            continue
+        file_cell, size_cell, hash_cell = cells[1], cells[4], cells[5]
+        if not _HEX64.match(hash_cell):
+            continue
+        try:
+            size = int(size_cell.replace(",", ""))
+        except ValueError:
+            print(f"ledger mismatch: {file_cell} (invalid size {size_cell!r})")
+            errors += 1
+            continue
+        rel, label = file_cell, file_cell
+        if rel in FILES:
+            path = ROOT / rel
+            if not path.is_file():
+                continue  # check_sums() 已经报告过缺文件
+            blob = path.read_bytes()
+            full_rows.add(rel)
+            current_rel = rel
+        else:
+            m = _SLICE.match(rel)
+            if not m or current_rel is None:
+                continue
+            path = ROOT / current_rel
+            if not path.is_file():
+                continue
+            n = int(m.group(2).replace(",", ""))
+            raw = path.read_bytes()
+            blob = raw[:n] if m.group(1) == "first" else raw[-n:]
+            label = f"{current_rel} [{rel}]"
+        actual_size, actual_hash = len(blob), hashlib.sha256(blob).hexdigest()
+        if size != actual_size or hash_cell != actual_hash:
+            print(f"ledger mismatch: {label} (recorded {size} B / {hash_cell}, "
+                  f"actual {actual_size} B / {actual_hash})")
+            errors += 1
+        rows += 1
+    for rel in FILES:
+        if rel not in full_rows:
+            print(f"ledger missing: {rel}")
+            errors += 1
+    print(f"ledger: {'OK' if not errors else 'FAIL'} ({rows} rows, {errors} problems)")
+    return errors
 
 
 def check_sums() -> int:
@@ -82,6 +150,7 @@ def check_sums() -> int:
         if rel not in FILES:
             print(f"extra: {rel}")
             failed += 1
+    failed += check_ledger()
     print(f"check: {'FAIL' if failed else 'OK'} ({len(FILES)} files, {failed} problems)")
     return 1 if failed else 0
 

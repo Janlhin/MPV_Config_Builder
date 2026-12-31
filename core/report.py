@@ -12,7 +12,7 @@ from pathlib import Path
 from . import textio
 from .analyze import active_values_from_parsed, analyze_config_text
 from .builder import full_check
-from .loader import effective_config, parse_config_text
+from .loader import effective_config, inside_roots, parse_config_text
 from .score import grade_of, overall_score, score_active
 from .i18n import T
 
@@ -33,8 +33,19 @@ def _merged_shaders(data, profiles=()):
     return out
 
 
-def build_report(path=None, text=None, name=None):
-    """给一份配置出体检报告。path 与 text 至少给一个。"""
+def build_report(path=None, text=None, name=None, roots=None):
+    """给一份配置出体检报告。path 与 text 至少给一个。
+
+    `roots` 给定时，入口文件与 include 链每一跳都锁在根集合内；
+    None 保持旧调用方行为（不限制）。
+    """
+    if path and roots is not None and not inside_roots(path, roots):
+        return {"ok": False, "detail": T(
+            "文件不在允许的目标配置目录内，拒绝读取（安全限制）。",
+            "The file is outside the allowed config folders; refusing to read "
+            "(safety restriction).",
+            "Die Datei liegt außerhalb der erlaubten Konfigurationsordner; "
+            "Lesen verweigert (Sicherheitsbeschränkung).")}
     source = {"path": str(path) if path else "", "name": name or "", "size": 0,
               "encoding": "UTF-8", "newline": "LF", "bom": False, "lossy": False,
               "lines": 0}
@@ -74,7 +85,7 @@ def build_report(path=None, text=None, name=None):
     scores, overall, grade = analysis["scores"], analysis["overall"], analysis["grade"]
     if path and Path(path).is_file():
         try:
-            eff = effective_config(path)
+            eff = effective_config(path, roots=roots)
         except OSError:
             eff = None
         if eff:
