@@ -222,22 +222,25 @@ def _basic_build(body):
 
 
 def api_basic_preview(body):
-    target, preset, params, picked, missing, paths = _basic_build(body)
-    if not target:
-        return {"ok": False, "detail": _LAST_TARGET_ERROR or "先选择 mpv 配置目录"}
-    mode = body.get("write_mode") or WRITE_MODE_INCLUDE
-    if mode == WRITE_MODE_MERGE:
-        main = target / "mpv.conf"
-        lines = read_text(main).splitlines()
-        _new, changes = apply_params_to_lines(lines, params)
-        return {"mode": mode, "text": "\n".join(changes) if changes else "（没有改动）",
-                "changes": len(changes), "picked": picked, "missing": missing,
-                "note": preset["note"], "params": params, "shader_paths": paths}
-    text = build_include_text(params, preset["note"])
-    return {"mode": mode, "text": text, "changes": len(params),
-            "picked": picked, "missing": missing, "note": preset["note"],
-            "params": params, "shader_paths": paths,
-            "file": str(target / INCLUDE_FILENAME)}
+    try:
+        target, preset, params, picked, missing, paths = _basic_build(body)
+        if not target:
+            return {"ok": False, "detail": _LAST_TARGET_ERROR or "先选择 mpv 配置目录"}
+        mode = body.get("write_mode") or WRITE_MODE_INCLUDE
+        if mode == WRITE_MODE_MERGE:
+            main = target / "mpv.conf"
+            lines = read_text(main).splitlines()
+            _new, changes = apply_params_to_lines(lines, params)
+            return {"mode": mode, "text": "\n".join(changes) if changes else "（没有改动）",
+                    "changes": len(changes), "picked": picked, "missing": missing,
+                    "note": preset["note"], "params": params, "shader_paths": paths}
+        text = build_include_text(params, preset["note"])
+        return {"mode": mode, "text": text, "changes": len(params),
+                "picked": picked, "missing": missing, "note": preset["note"],
+                "params": params, "shader_paths": paths,
+                "file": str(target / INCLUDE_FILENAME)}
+    except (OSError, ValueError) as e:
+        return {"ok": False, "detail": f"预览失败：{e}"}
 
 
 def api_basic_apply(body):
@@ -259,7 +262,7 @@ def api_basic_apply(body):
             detail += "，并在 mpv.conf 追加了 include 行" if changed else f"，{msg}"
             if backup or main_backup:
                 detail += "（原文件已备份）"
-    except OSError as e:
+    except (OSError, ValueError) as e:
         return {"ok": False, "detail": f"写入失败：{e}"}
     if missing:
         detail += f"；本机缺少 shader：{'、'.join(missing)}（已跳过）"
@@ -629,40 +632,46 @@ def api_config_load(body):
 
 def _preview_config(body):
     """根据状态算出要写入的文本；merge 模式额外给出「合并后的完整文件」。"""
-    state = body.get("state") or {}
-    target = _resolve_target(body)
-    mode = body.get("write_mode") or WRITE_MODE_INCLUDE
-    if not target:
-        return {"ok": False, "detail": _LAST_TARGET_ERROR or "先选择 mpv 配置目录"}
-    text = build_config_text(state, note=body.get("note", ""))
-    issues, conflicts = full_check(state)
-    if mode == WRITE_MODE_MERGE:
-        main = Path(str(body.get("source") or (Path(target) / "mpv.conf")))
-        err = _require_inside(main, label="源文件")
-        if err:
-            return err
-        tf = textio.read(main)
-        raw = tf.text if tf is not None else ""
-        newline = tf.newline if tf is not None else "\n"
-        new_lines, changes = apply_state_to_lines(
-            raw.splitlines(), state.get("values") or {}, state.get("disable") or [])
-        merged = newline.join(new_lines) + newline
-        # R-14：行级差异（左右并排渲染用）
-        from core.diff import diff_lines, unified
-        d = diff_lines(raw, merged)
+    try:
+        state = body.get("state") or {}
+        target = _resolve_target(body)
+        mode = body.get("write_mode") or WRITE_MODE_INCLUDE
+        if not target:
+            return {"ok": False, "detail": _LAST_TARGET_ERROR or "先选择 mpv 配置目录"}
+        text = build_config_text(state, note=body.get("note", ""))
+        issues, conflicts = full_check(state)
+        if mode == WRITE_MODE_MERGE:
+            main = Path(str(body.get("source") or (Path(target) / "mpv.conf")))
+            err = _require_inside(main, label="源文件")
+            if err:
+                return err
+            tf = textio.read(main)
+            raw = tf.text if tf is not None else ""
+            newline = tf.newline if tf is not None else "\n"
+            new_lines, changes = apply_state_to_lines(
+                raw.splitlines(), state.get("values") or {}, state.get("disable") or [])
+            merged = newline.join(new_lines) + newline
+            # R-14：行级差异（左右并排渲染用）
+            from core.diff import diff_lines, unified
+            d = diff_lines(raw, merged)
+            return {"ok": True, "mode": mode, "target": str(target),
+                    "source": str(main), "text": text,
+                    "merged_text": merged,
+                    "diff": d["rows"], "diff_stats": d["stats"],
+                    "identical": d["identical"],
+                    "unified": unified(raw, merged) if not d["identical"] else "",
+                    "encoding": tf.encoding_label if tf is not None else "（新建文件，UTF-8）",
+                    "changes": changes, "issues": issues, "conflicts": conflicts,
+                    "summary": describe_state(state)}
         return {"ok": True, "mode": mode, "target": str(target),
-                "source": str(main), "text": text,
-                "merged_text": merged,
-                "diff": d["rows"], "diff_stats": d["stats"],
-                "identical": d["identical"],
-                "unified": unified(raw, merged) if not d["identical"] else "",
-                "encoding": tf.encoding_label if tf is not None else "（新建文件，UTF-8）",
-                "changes": changes, "issues": issues, "conflicts": conflicts,
+                "file": str(Path(target) / INCLUDE_FILENAME), "text": text,
+                "changes": [], "issues": issues, "conflicts": conflicts,
                 "summary": describe_state(state)}
-    return {"ok": True, "mode": mode, "target": str(target),
-            "file": str(Path(target) / INCLUDE_FILENAME), "text": text,
-            "changes": [], "issues": issues, "conflicts": conflicts,
-            "summary": describe_state(state)}
+    except (OSError, ValueError) as e:
+        # build_config_text / apply_state_to_lines 会经 schema.format_option_value
+        # 对非法键名、控制字符与失衡引号抛 ValueError —— API 边界要回可读提示，
+        # 不能让 dispatch 兜成 500。
+        return {"ok": False, "detail": f"预览失败：{e}"}
 
 
 def _apply_config(body):
@@ -701,7 +710,9 @@ def _apply_config(body):
             for b in (backup, main_backup):
                 if b:
                     backs.append(str(b))
-    except OSError as e:
+    except (OSError, ValueError) as e:
+        # 与 _preview_config 同理：非法选项键/值在落盘前抛 ValueError，
+        # 不该让用户拿到 500。
         return {"ok": False, "detail": f"写入失败：{e}"}
     return {"ok": True, "detail": detail, "mode": mode, "target": str(target),
             "backups": backs}
@@ -842,7 +853,8 @@ def api_raw_save(body):
 def api_keys(params):
     """按键绑定：当前键位表 + 内置默认 + 命令表。"""
     target = _resolve_target({"target": params.get("target", "")})
-    data = load_keymap(target if target and Path(target).is_dir() else None)
+    data = load_keymap(target if target and Path(target).is_dir() else None,
+                       roots=_allowed_write_roots())
     if data.get("main"):
         rows = next((f["rows"] for f in data["files"] if f["path"] == data["main"]), [])
         data["effective"] = effective_keymap(rows, data["defaults"])
@@ -884,6 +896,10 @@ def api_keys_promote(body):
     if not isinstance(rows, list) or not rows:
         return {"ok": False, "detail": "缺少 rows（要保存的键位表内容）"}
     name = str(body.get("name") or "").strip() or None
+    dest = Path(target) / name if name else Path(target)
+    err = _require_inside(dest, label="按键文件")
+    if err:
+        return err
     return promote_to_user_file(target, rows, **({"name": name} if name else {}))
 
 
@@ -946,7 +962,7 @@ def api_search(params):
     target = _resolve_target({"target": params.get("target", "")})
     if not q:
         return {"ok": False, "detail": "输入几个字再搜（键名、中文说明、键位都行）"}
-    return global_search.search(target, q)
+    return global_search.search(target, q, roots=_allowed_write_roots())
 
 
 TAG_GROUPS = ("common", "quality", "performance", "subtitle")

@@ -106,9 +106,11 @@ def script_baseline_problems():
 
 
 def subproc_detail(p, stdout_lines=8, stderr_lines=4):
-    """子进程诊断文本：stdout 尾部 + stderr 尾部（#65：不得丢弃 stderr）。
+    """子进程诊断文本：exit code + stdout 尾部 + stderr 尾部（#65：不得丢弃 stderr）。
 
     `p.stdout` / `p.stderr` 既可能是 bytes（capture_output）也可能是 str。
+    子进程被系统直接杀掉（内存/句柄不足、启动失败）时两路输出都是空的，
+    以前只打印「(没有 stdout)」完全没有排查线索，这里补上退出码与明确提示。
     """
     def _lines(raw):
         if raw is None:
@@ -119,9 +121,13 @@ def subproc_detail(p, stdout_lines=8, stderr_lines=4):
 
     out = _lines(p.stdout)
     err = _lines(p.stderr)
-    parts = [" ‖ ".join(out[-stdout_lines:]) or "(没有 stdout)"]
+    rc = getattr(p, "returncode", None)
+    parts = [f"exit={rc}" if rc is not None else "exit=未知",
+             " ‖ ".join(out[-stdout_lines:]) or "(没有 stdout)"]
     if err:
         parts.append("stderr: " + " / ".join(err[-stderr_lines:]))
+    if not out and not err:
+        parts.append("子进程没有任何输出（可能启动失败或被系统终止，如内存/句柄不足）")
     return " ‖ ".join(parts)
 
 
@@ -194,15 +200,36 @@ def cmd_all():
     import importlib.util
     import io
     import re
+    import shutil
     import subprocess
     import sys
     import unittest
     from pathlib import Path
+    from types import SimpleNamespace
 
     ROOT = Path(__file__).resolve().parent.parent
     sys.path.insert(0, str(ROOT))
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
+
+    def run_check(sub, timeout=600):
+        """跑一个 verify 子检查；超时显式记为失败，绝不挂死 CI 到作业超时。
+
+        各检查本身的判定完全不变（仍按 p.returncode == 0），这里只负责
+        统一超时控制与失败时的可追溯诊断。
+        """
+        cmd = [sys.executable, "-X", "utf8", "-u",
+               str(Path(__file__).parent / "verify.py"), sub]
+        try:
+            return subprocess.run(cmd, capture_output=True, cwd=str(ROOT),
+                                  timeout=timeout)
+        except subprocess.TimeoutExpired as e:
+            err = e.stderr or b""
+            if isinstance(err, str):
+                err = err.encode("utf-8", "replace")
+            return SimpleNamespace(
+                returncode=124, stdout=e.stdout or b"",
+                stderr=err + f"\n子进程超时（>{timeout}s）".encode("utf-8"))
 
     # 界面上能在线打开的文档（webui/server.py 的 DOCS 白名单）+ 发行包该带的
     # 2026-11-25 起按 user/{zh-CN,en}/ 分层存放；根目录只留标准件。
@@ -272,10 +299,7 @@ def cmd_all():
 
 
     def check_docs(r):
-        p = subprocess.run([sys.executable, str(ROOT / "tools" / "verify.py"), "docs"],
-                           capture_output=True, text=True, encoding="utf-8",
-                           errors="replace",
-                           cwd=str(ROOT))
+        p = run_check("docs")
         r.add("文档数字与实测一致", p.returncode == 0,
               "" if p.returncode == 0 else subproc_detail(p, stdout_lines=4))
 
@@ -377,9 +401,7 @@ def cmd_all():
         if not find_browser():
             r.skip("顶栏常驻入口实机检查", "本机没有 Edge/Chrome")
             return
-        p = subprocess.run([sys.executable, "-X", "utf8", "-u",
-                            str(Path(__file__).parent / "verify.py"), "topnav"],
-                           capture_output=True, cwd=str(ROOT))
+        p = run_check("topnav")
         summary = subproc_detail(p)
         r.add("顶栏常驻入口实机检查", p.returncode == 0, summary)
 
@@ -402,9 +424,7 @@ def cmd_all():
         if not find_browser():
             r.skip("i18n 切换实机检查", "本机没有 Edge/Chrome")
             return
-        p = subprocess.run([sys.executable, "-X", "utf8", "-u",
-                            str(Path(__file__).parent / "verify.py"), "i18n"],
-                           capture_output=True, cwd=str(ROOT))
+        p = run_check("i18n")
         r.add("i18n 切换实机检查", p.returncode == 0, subproc_detail(p))
 
 
@@ -439,9 +459,7 @@ def cmd_all():
         if not find_browser():
             r.skip("状态栏与后端提示实机检查", "本机没有 Edge/Chrome")
             return
-        p = subprocess.run([sys.executable, "-X", "utf8", "-u",
-                            str(Path(__file__).parent / "verify.py"), "status"],
-                           capture_output=True, cwd=str(ROOT))
+        p = run_check("status")
         r.add("状态栏与后端提示实机检查", p.returncode == 0, subproc_detail(p))
 
 
@@ -459,9 +477,7 @@ def cmd_all():
         if not find_browser():
             r.skip("右键菜单实机检查", "本机没有 Edge/Chrome")
             return
-        p = subprocess.run([sys.executable, "-X", "utf8", "-u",
-                            str(Path(__file__).parent / "verify.py"), "ctxmenu"],
-                           capture_output=True, cwd=str(ROOT))
+        p = run_check("ctxmenu")
         r.add("右键菜单实机检查", p.returncode == 0, subproc_detail(p))
 
 
@@ -481,9 +497,7 @@ def cmd_all():
         if not find_browser():
             r.skip("键盘快捷键实机检查", "本机没有 Edge/Chrome")
             return
-        p = subprocess.run([sys.executable, "-X", "utf8", "-u",
-                            str(Path(__file__).parent / "verify.py"), "hotkeys"],
-                           capture_output=True, cwd=str(ROOT))
+        p = run_check("hotkeys")
         r.add("键盘快捷键实机检查", p.returncode == 0, subproc_detail(p))
 
 
@@ -503,9 +517,7 @@ def cmd_all():
         if not find_browser():
             r.skip("界面动效实机检查", "本机没有 Edge/Chrome")
             return
-        p = subprocess.run([sys.executable, "-X", "utf8", "-u",
-                            str(Path(__file__).parent / "verify.py"), "motion"],
-                           capture_output=True, cwd=str(ROOT))
+        p = run_check("motion")
         r.add("界面动效实机检查", p.returncode == 0, subproc_detail(p))
 
 
@@ -519,9 +531,7 @@ def cmd_all():
         if not (ROOT / "tauri" / "src-tauri" / "tauri.conf.json").is_file():
             r.skip("Tauri 预览外壳检查", "没有 tauri/ 脚手架")
             return
-        p = subprocess.run([sys.executable, "-X", "utf8", "-u",
-                            str(Path(__file__).parent / "verify.py"), "tauri"],
-                           capture_output=True, cwd=str(ROOT))
+        p = run_check("tauri")
         r.add("Tauri 预览外壳检查", p.returncode == 0, subproc_detail(p))
 
 
@@ -535,17 +545,13 @@ def cmd_all():
         if not find_browser():
             r.skip("stdio 通道端到端检查", "本机没有 Edge/Chrome")
             return
-        p = subprocess.run([sys.executable, "-X", "utf8", "-u",
-                            str(Path(__file__).parent / "verify.py"), "stdio"],
-                           capture_output=True, cwd=str(ROOT))
+        p = run_check("stdio")
         r.add("stdio 通道端到端检查", p.returncode == 0, subproc_detail(p))
 
 
     def check_conflicts(r):
         """#66：把 4699 组冲突等价性枚举接进总门禁（1~2 秒，无浏览器依赖）。"""
-        p = subprocess.run([sys.executable, "-X", "utf8", "-u",
-                            str(Path(__file__).parent / "verify.py"), "conflicts"],
-                           capture_output=True, cwd=str(ROOT))
+        p = run_check("conflicts")
         r.add("冲突规则新旧等价性", p.returncode == 0, subproc_detail(p, stdout_lines=4))
 
 
@@ -557,6 +563,21 @@ def cmd_all():
         print("=" * 58)
         print("发布前自检")
         print("=" * 58)
+        # 环境诊断只打印事实，不参与判定：CI 红灯时先看这里，立刻能分清
+        # 「缺浏览器/缺工具导致跳过」与「检查真失败」。离线门禁不依赖
+        # node / npm / sass / cargo，列出它们只是让环境差异可见。
+        try:
+            from uidriver import find_browser                        # noqa: PLC0415
+            browser = find_browser() or "无（实机检查将跳过）"
+        except Exception as e:
+            browser = f"无法加载 tools/uidriver.py：{type(e).__name__}"
+        print(f"环境：Python {sys.version.split()[0]} · {sys.platform} · "
+              f"--offline={'--offline' in sys.argv}")
+        print(f"      Edge/Chrome：{browser}")
+        print(f"      可选工具：node={shutil.which('node') or '无'} · "
+              f"npm={shutil.which('npm') or '无'} · "
+              f"cargo={shutil.which('cargo') or '无'}"
+              "（离线门禁不依赖这些工具）")
         r = Result()
         check_tests(r)
         check_compile(r)

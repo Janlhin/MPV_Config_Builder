@@ -165,12 +165,12 @@ class Issue68DownloadCheckTest(unittest.TestCase):
             def __exit__(self, *a):
                 return False
 
-        def fake_urlopen(req, timeout):
+        def fake_http_open(url, method="HEAD", timeout=25, headers=None):
             seen.append(timeout)
             return FakeResp()
 
         with mock.patch.object(dlcenter, "catalog_for", return_value=items), \
-                mock.patch("urllib.request.urlopen", fake_urlopen):
+                mock.patch.object(dlcenter, "http_open", fake_http_open):
             r = server.api_download_check({})
         self.assertTrue(r["ok"])
         self.assertEqual(len(r["results"]), 9)
@@ -188,14 +188,14 @@ class Issue68DownloadCheckTest(unittest.TestCase):
         def fake_monotonic():
             return clock[0]
 
-        def fake_urlopen(req, timeout):
+        def fake_http_open(url, method="HEAD", timeout=25, headers=None):
             calls.append(timeout)
             clock[0] += 50          # 第一次耗光预算
             raise OSError("timeout")
 
         with mock.patch.object(dlcenter, "catalog_for", return_value=items), \
                 mock.patch.object(dlcenter.time, "monotonic", fake_monotonic), \
-                mock.patch("urllib.request.urlopen", fake_urlopen):
+                mock.patch.object(dlcenter, "http_open", fake_http_open):
             r = server.api_download_check({"budget": "10"})
         self.assertEqual(len(calls), 1)
         self.assertEqual(r["results"][1]["detail"], "check budget exhausted")

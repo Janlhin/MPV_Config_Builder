@@ -42,10 +42,11 @@ class Issue64RustBridgeTest(unittest.TestCase):
         self.assertIn("pending.drain()", self.src)
         self.assertIn('mark_backend_dead("后端已退出".to_string())', self.src)
         call = self.src.split("fn call_backend", 1)[1].split("\nfn ", 1)[0]
+        idx_dead = call.find("let dead = be.dead.lock().unwrap();")
         idx_insert = call.find("be.pending.lock().unwrap().insert(id, tx)")
-        idx_recheck = call.find("if let Some(err) = be.dead.lock().unwrap().clone()", idx_insert)
         self.assertGreater(idx_insert, 0)
-        self.assertGreater(idx_recheck, idx_insert)
+        self.assertGreater(idx_dead, 0)
+        self.assertGreater(idx_insert, idx_dead)   # 在 dead 锁内登记 pending，避免退出竞态
 
     def test_non_utf8_does_not_disconnect(self):
         self.assertIn("for_each_lossy_line", self.src)
@@ -56,7 +57,12 @@ class Issue64RustBridgeTest(unittest.TestCase):
     def test_shutdown_grace_and_reap(self):
         m = re.search(r"SHUTDOWN_GRACE: Duration = Duration::from_millis\((\d+)\)", self.src)
         self.assertIsNotNone(m)
-        self.assertLessEqual(int(m.group(1)), 500)
+        # 宽限要够在途写操作收尾（300ms 会打断备份/原子替换 mpv.conf），但必须有上限
+        self.assertGreaterEqual(int(m.group(1)), 1500)
+        self.assertLessEqual(int(m.group(1)), 2000)
+        shutdown = self.src.split("fn shutdown_backend", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("pending", shutdown)
+        self.assertIn("SHUTDOWN_POLL", shutdown)
         kill_wait = self.src.split("fn kill_and_wait", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("child.kill()", kill_wait)
         self.assertIn("child.wait()", kill_wait)

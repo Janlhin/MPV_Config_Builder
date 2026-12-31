@@ -31,6 +31,10 @@ $style-dark: (
   muted: '#8d95a8',
   accent: '#6aa8ff',
   accent-2: '#7c5cff',
+  // 强调色填充上的白字：原渐变 #6aa8ff 起点只有 2.4:1，填充单独取深一档。
+  accent-fill: '#2a65d6',
+  accent-2-fill: '#6b4df6',
+  accent-2-text: '#a594ff',
   ok: '#3ddc84',
   warn: '#ffb020',
   danger: '#ff5f6d',
@@ -50,11 +54,12 @@ $style-light: (
   // 原 #2f6fe4 在浅底上 4.3:1；#2a65d6 在 bg 与白底上都过 4.9:1。
   accent: '#2a65d6',
   accent-2: '#6b4df6',
-  // 浅色主题必须覆写 ok/warn/danger/radius，否则继承深色饱和色，
-  // 在白底上对比度仅 1.78 / 1.83 / 2.95:1（issue #63）；以下三色在 #fff/#f4f6fb/#eaeef7 上均 >=4.5:1。
-  ok: '#1F7A44',
-  warn: '#9A5B00',
-  danger: '#C42B3A',
+  accent-2-text: '#6b4df6',
+  // 原来沿用深色主题的亮绿 / 亮黄 / 亮红，在浅底上低到 1.5:1；取值与 $app-light 一致。
+  // #217A2B / #8A4500 / #A3261B 在 #fff/#f4f6fb/#eaeef7/#f7f9fe 上均 >=4.5:1（issue #63）。
+  ok: '#217A2B',
+  warn: '#8A4500',
+  danger: '#A3261B',
   radius: '14px',
   shadow: '0 8px 24px rgba(20, 30, 60, .10)'
 );

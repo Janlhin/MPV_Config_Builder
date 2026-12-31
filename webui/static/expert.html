@@ -145,15 +145,17 @@ function renderSidebar() {
     else if (s.id === 'custom') n = APP.custom.trim() ? I18N.t('section.has') : '';
     else if (s.id === 'shader') n = APP.shaders.length || '';
     else if (s.items) n = s.items.filter(x => isOn(x.key)).length || '';
-    return `<div class="side-item${s.id === cur ? ' active' : ''}" data-sec="${esc(s.id)}">
+    return `<button type="button" class="side-item${s.id === cur ? ' active' : ''}"${s.id === cur ? ' aria-current="true"' : ''} data-sec="${esc(s.id)}">
       <span class="ico">${s.icon}</span>${esc(s.name)}
-      ${n ? `<span class="count">${n}</span>` : ''}</div>`;
+      ${n ? `<span class="count">${n}</span>` : ''}</button>`;
   }).join('');
   document.getElementById('sidebar').onclick = e => {
     const el = e.target.closest('.side-item');
     if (!el) return;
     cur = el.dataset.sec;
     render();
+    // 侧栏整块重画，键盘焦点会丢：还给刚选中的那一项
+    document.querySelector('.side-item.active').focus({ preventScroll: true });
     flashPanes();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -406,14 +408,16 @@ function renderChips() {
   const box = document.getElementById('chips');
   if (!box) return;
   const groups = APP.dbGroups || [];
-  box.innerHTML = `<span class="chip${DB.group ? '' : ' on'}" data-g="">${I18N.t('db.all')}</span>`
-    + groups.map(g => `<span class="chip${DB.group === g ? ' on' : ''}" data-g="${esc(g)}">`
-      + `${DB_GROUP_ICONS[g] || '⚙️'} ${esc(groupLabel(g))}</span>`).join('');
+  const hadFocus = box.contains(document.activeElement);   // 列表读完会重画筛选条，别丢键盘焦点
+  box.innerHTML = `<button type="button" class="chip${DB.group ? '' : ' on'}" aria-pressed="${!DB.group}" data-g="">${I18N.t('db.all')}</button>`
+    + groups.map(g => `<button type="button" class="chip${DB.group === g ? ' on' : ''}" aria-pressed="${DB.group === g}" data-g="${esc(g)}">`
+      + `${DB_GROUP_ICONS[g] || '⚙️'} ${esc(groupLabel(g))}</button>`).join('');
+  if (hadFocus) box.querySelector('.chip.on').focus({ preventScroll: true });
   box.onclick = e => {
     const c = e.target.closest('.chip');
     if (!c) return;
     DB.group = c.dataset.g || '';
-    document.querySelectorAll('#chips .chip').forEach(x => x.classList.toggle('on', x === c));
+    document.querySelectorAll('#chips .chip').forEach(x => x.setAttribute('aria-pressed', x.classList.toggle('on', x === c)));
     loadDb(true);
   };
 }

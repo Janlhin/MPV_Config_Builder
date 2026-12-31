@@ -3,8 +3,9 @@
 //! 职责与 `electron/main.js` 对齐的那几条：
 //!   1. spawn Python 后端，**走 stdio，不开任何端口**；
 //!   2. 把页面的 invoke 请求按 `id` 配对转发给后端；
-//!   3. 退出时先关 stdin 让后端自然收尾，300ms 不退才 kill 并 wait()（否则会打断正在写的 mpv.conf，
-//!      也不能把等待完全异步化：主进程一退出，等待线程会被直接砍掉，kill 后不 wait 会留孤儿）；
+//!   3. 退出时先关 stdin 让后端自然收尾，轮询等在途请求清空、最多 1500ms 不退才 kill 并 wait()
+//!      （否则会打断正在写的 mpv.conf，也不能把等待完全异步化：主进程一退出，等待线程会被直接砍掉，
+//!      kill 后不 wait 会留孤儿）；
 //!   4. 窗口加载的是**同一份** `webui/static`（由 tauri.conf.json 的 frontendDist 指过去），
 //!      前端只有一份，不存在第二份会漂移的副本。
 //!
@@ -31,9 +32,15 @@ use tauri::Manager;
 
 /// 单条请求的上限。与 `main.js` 的 `call(req, timeoutMs = 120000)` 一致。
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
-/// 退出时留给后端收尾的时间（从 1500ms 收紧到 300ms：关窗不能长时间卡住主线程，
-/// 且必须在进程退出前把子进程 reap 掉，所以等待不能纯异步化）。
-const SHUTDOWN_GRACE: Duration = Duration::from_millis(300);
+/// 退出时留给在途写操作收尾的上限（恢复 1500ms）：后端逐行串行处理 stdin，
+/// 关管道后仍会把已入队的请求处理完，300ms 可能在备份 / 原子替换 mpv.conf 中途
+/// 把进程杀掉。轮询 pending 与 try_wait，等请求全部拿到响应、后端自然退出。
+/// 关窗不能无限卡住主线程，且必须在进程退出前 reap 子进程，所以等待不能纯异步化。
+const SHUTDOWN_GRACE: Duration = Duration::from_millis(1500);
+/// 没有在途请求时的短宽限：没活儿要收尾，关窗不必白等 1500ms。
+const SHUTDOWN_IDLE_GRACE: Duration = Duration::from_millis(300);
+/// 退出等待的轮询间隔。
+const SHUTDOWN_POLL: Duration = Duration::from_millis(20);
 
 struct Backend {
     stdin: Mutex<Option<ChildStdin>>,
@@ -57,16 +64,19 @@ fn backend() -> &'static Backend {
     })
 }
 
+/// 只标记后端不可用，**不清空 pending** —— 退出宽限期要靠 pending 判断
+/// 在途写操作是否已经收尾。保留第一条错误原因：后到的 EOF 不该覆盖更具体的错误。
+fn set_backend_dead(reason: &str) {
+    let mut dead = backend().dead.lock().unwrap();
+    if dead.is_none() {
+        *dead = Some(reason.to_string());
+    }
+}
+
 /// 标记后端不可用，并立刻唤醒所有在途请求（不让它们等满 120s）。
-/// 保留第一条错误原因：后到的 EOF 不该覆盖更具体的 spawn / 写入错误。
 fn mark_backend_dead(reason: String) {
     let be = backend();
-    {
-        let mut dead = be.dead.lock().unwrap();
-        if dead.is_none() {
-            *dead = Some(reason.clone());
-        }
-    }
+    set_backend_dead(&reason);
     let waiting: Vec<Sender<Value>> = {
         let mut pending = be.pending.lock().unwrap();
         pending.drain().map(|(_, tx)| tx).collect()
@@ -297,13 +307,17 @@ fn call_backend(req: Value) -> Value {
 
     let id = be.seq.fetch_add(1, Ordering::SeqCst) + 1;
     let (tx, rx) = channel::<Value>();
-    be.pending.lock().unwrap().insert(id, tx);
     msg["id"] = json!(id);
 
-    // 与读线程的 EOF 处理存在竞态：插入 pending 后再核一次 dead，避免漏唤醒等满 120s
-    if let Some(err) = be.dead.lock().unwrap().clone() {
-        be.pending.lock().unwrap().remove(&id);
-        return json!({ "ok": false, "error": err });
+    // 与读线程 EOF / 退出 shutdown 共存：在 dead 锁内检查并登记 pending。
+    // 这样「后端已关闭」一旦置位就不会再有新请求入队，shutdown_backend 看到的
+    // pending 精确等于全部在途写操作；也不会漏唤醒等满 120s。
+    {
+        let dead = be.dead.lock().unwrap();
+        if let Some(err) = dead.clone() {
+            return json!({ "ok": false, "error": err });
+        }
+        be.pending.lock().unwrap().insert(id, tx);
     }
 
     let write_err = {
@@ -344,13 +358,24 @@ fn call_backend(req: Value) -> Value {
     }
 }
 
-/// 先礼后兵：关 stdin 让后端读到 EOF 自己退，最多等 300ms，不退才 kill + wait。
+/// 先礼后兵：关 stdin 让后端读到 EOF 自己退，轮询等在途请求清空 + 子进程自然退出；
+/// 超过宽限仍未退才 kill + wait。
+///
+/// 不清空 pending：call_backend 在写 stdin 前就把请求登记进去，stdout 读线程在
+/// 收到响应后才移除；后端是逐行串行处理的，关管道后仍会把已入队的请求一条条做完。
+/// 因此 pending 清空 = 后端没有正在备份 / 原子替换 mpv.conf 的写操作，此时兜底
+/// kill 才不会打断写入。宽限有上限（1500ms），避免卡死退出，也不做纯异步等待。
 fn shutdown_backend() {
     let be = backend();
-    mark_backend_dead("后端已关闭".to_string()); // 关窗时一并唤醒在途请求
+    set_backend_dead("后端已关闭"); // 拒绝新请求，但保留 pending 供下面轮询
     drop(be.stdin.lock().unwrap().take()); // 关管道 = 后端 for-line 读到 EOF
 
-    let deadline = Instant::now() + SHUTDOWN_GRACE;
+    let grace = if be.pending.lock().unwrap().is_empty() {
+        SHUTDOWN_IDLE_GRACE
+    } else {
+        SHUTDOWN_GRACE
+    };
+    let deadline = Instant::now() + grace;
     loop {
         let exited = {
             let mut guard = be.child.lock().unwrap();
@@ -359,14 +384,14 @@ fn shutdown_backend() {
                 None => true,
             }
         };
-        if exited {
-            return;
-        }
-        if Instant::now() >= deadline {
+        if exited || Instant::now() >= deadline {
             break;
         }
-        thread::sleep(Duration::from_millis(20));
+        // 每 20ms 复查：在途请求未清空时绝不 kill（可能正写 mpv.conf）
+        thread::sleep(SHUTDOWN_POLL);
     }
+    // 兜底唤醒宽限耗尽后仍挂着的 pending（不让调用方等满 120s）
+    mark_backend_dead("后端已关闭".to_string());
     if let Some(child) = be.child.lock().unwrap().take() {
         kill_and_wait(child);
     }

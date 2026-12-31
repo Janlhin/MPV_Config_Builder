@@ -822,7 +822,9 @@ def format_option_value(key, value):
     if not ok:
         raise ValueError(f"{key} 的选项值非法：{reason}")
     if v.startswith('"') and v.endswith('"') and len(v) >= 2:
-        if _has_unescaped_quote(v[1:-1]):
+        # 只查 v[1:-1] 会放过形如 `"a\"` 的值：末尾的引号被反斜杠转义，
+        # 开头引号其实没闭合，mpv 会把下一行也吞进引号里。先查整串是否成对闭合。
+        if not _balanced_quotes(v) or _has_unescaped_quote(v[1:-1]):
             raise ValueError(f"{key} 的选项值含未转义引号：{v!r}")
         return v                        # 已经带引号，别套两层
     if key in FILTER_OPTION_KEYS and '="' in v:

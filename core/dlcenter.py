@@ -33,7 +33,7 @@ from .installer import (
     default_mirror_mode, download_file, inside_root, safe_member_rel, verify_sha256,
     _dirs_have_no_symlink,
 )
-from .net import build_url_candidates, ensure_http_url
+from .net import build_url_candidates, ensure_http_url, http_open
 
 MANIFEST_NAME = "installed.json"
 
@@ -988,6 +988,25 @@ def uninstall(target, item_id, force=False):
             "backup": str(backup) if backup else ""}
 
 
+def _probe_url(url, timeout):
+    """HEAD 探测；上游不支持 HEAD（405 / 501）时退回 GET 只取响应头。
+
+    两种请求都**必须**走 `net.http_open` —— 全项目唯一的 HTTP 出口，
+    带协议白名单与 `_StrictRedirectHandler`（重定向也不许跳到 file:// 等）。
+    返回 (status, Content-Length, method)。
+    """
+    import urllib.error
+
+    try:
+        with http_open(url, method="HEAD", timeout=timeout) as resp:
+            return resp.status, resp.headers.get("Content-Length"), "HEAD"
+    except urllib.error.HTTPError as e:
+        if e.code not in (405, 501):
+            raise
+        with http_open(url, method="GET", timeout=timeout) as resp:
+            return resp.status, resp.headers.get("Content-Length"), "GET"
+
+
 def check_links(kind="", timeout=15, total_budget=None):
     """把清单里的 URL 逐条 HEAD 一遍，报告哪些失效。
 
@@ -996,12 +1015,11 @@ def check_links(kind="", timeout=15, total_budget=None):
     返回 [{id, name, ok, status, detail}]。
 
     `total_budget`（秒，#68）给整轮检查设总时限，避免 9×15s 超过外壳的
-    120s 请求超时：每条按剩余条目均分预算，且不超过剩余预算的一半（urlopen
+    120s 请求超时：每条按剩余条目均分预算，且不超过剩余预算的一半（HTTP
     的连接与读取两段都可能各占一个 timeout）；预算耗尽后余下条目直接标失败，
     不再发请求。None 保持旧行为（verify.py 的发布检查）。
     """
     import urllib.error
-    import urllib.request
 
     started = time.monotonic() if total_budget is not None else None
     items = catalog_for(kind)
@@ -1021,14 +1039,12 @@ def check_links(kind="", timeout=15, total_budget=None):
             per = min(per, max(0.5, left / (2 * (len(items) - idx))))
         try:
             ensure_http_url(item["url"])
-            req = urllib.request.Request(
-                item["url"], method="HEAD",
-                headers={"User-Agent": "MPVConfigBuilder/0.1"})
-            with urllib.request.urlopen(req, timeout=per) as resp:
-                entry["status"] = resp.status
-                entry["ok"] = 200 <= resp.status < 400
-                size = resp.headers.get("Content-Length")
-                entry["detail"] = f"{resp.status}" + (f" · {size} B" if size else "")
+            status, size, method = _probe_url(item["url"], per)
+            entry["status"] = status
+            entry["ok"] = 200 <= status < 400
+            entry["detail"] = f"{status}" + (f" · {size} B" if size else "")
+            if method == "GET":
+                entry["detail"] += "（HEAD 不支持，已用 GET 校验）"
         except urllib.error.HTTPError as e:
             entry["status"] = e.code
             entry["detail"] = f"{e.code} {e.reason}"

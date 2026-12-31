@@ -9,7 +9,7 @@
 """
 from pathlib import Path
 
-from . import keys, options_db, uosc, uosc_en
+from . import keys, loader, options_db, uosc, uosc_en
 from .i18n import T, get_lang
 
 LIMIT_PER_GROUP = 8
@@ -65,11 +65,11 @@ def _uosc(needle):
     return items
 
 
-def _keybinds(target, needle):
+def _keybinds(target, needle, roots=None):
     if not target:
         return []
     try:
-        info = keys.load_keymap(target)
+        info = keys.load_keymap(target, roots=roots)
     except Exception:
         return []
     items = []
@@ -99,7 +99,7 @@ def _keybinds(target, needle):
     return items
 
 
-def _scripts(target, needle):
+def _scripts(target, needle, roots=None):
     if not target:
         return []
     base = Path(target)
@@ -108,9 +108,11 @@ def _scripts(target, needle):
     for sub, label in (("scripts", T("脚本", "Scripts", "Skripte")),
                        ("script-opts", T("脚本配置", "Script options", "Skriptoptionen"))):
         d = base / sub
-        if not d.is_dir():
+        if not loader._inside_roots(d, roots) or not d.is_dir():
             continue
         for p in sorted(d.iterdir()):
+            if not loader._inside_roots(p, roots):
+                continue
             if not p.is_file() or not _hit(p.name, needle):
                 continue
             items.append({
@@ -126,8 +128,11 @@ def _scripts(target, needle):
     return items
 
 
-def search(target, keyword):
-    """按关键词搜四类内容，返回 {ok, q, total, groups}。"""
+def search(target, keyword, roots=None):
+    """按关键词搜四类内容，返回 {ok, q, total, groups}。
+
+    `roots` 给定时，键位与脚本结果都限制在白名单目录内（roots=None 兼容旧调用）。
+    """
     q = str(keyword or "").strip()
     if not q:
         return {"ok": False, "detail": T(
@@ -140,8 +145,9 @@ def search(target, keyword):
         ("options", T("📖 配置项", "📖 Options", "📖 Optionen"), lambda: _options(needle)),
         ("uosc", "🎛️ uosc", lambda: _uosc(needle)),
         ("keys", T("⌨️ 键位", "⌨️ Keybindings", "⌨️ Tastenkürzel"),
-         lambda: _keybinds(target, needle)),
-        ("scripts", T("📦 脚本", "📦 Scripts", "📦 Skripte"), lambda: _scripts(target, needle)),
+         lambda: _keybinds(target, needle, roots=roots)),
+        ("scripts", T("📦 脚本", "📦 Scripts", "📦 Skripte"),
+         lambda: _scripts(target, needle, roots=roots)),
     ):
         items = fn()
         if items:

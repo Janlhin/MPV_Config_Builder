@@ -153,6 +153,19 @@ class ShutdownTest(unittest.TestCase):
         self.assertIn("SHUTDOWN_GRACE", src)
         self.assertIn("try_wait", src)
 
+    def test_waits_for_pending_writes_with_bounded_grace(self):
+        """退出宽限不能短于 1.5s，且必须轮询等在途写请求收尾再兜底 kill。"""
+        src = _mainrs()
+        m = re.search(r"const SHUTDOWN_GRACE: Duration = Duration::from_millis\((\d+)\)", src)
+        self.assertIsNotNone(m)
+        self.assertGreaterEqual(int(m.group(1)), 1500)
+        shutdown = src[src.index("fn shutdown_backend()"):src.index("fn kill_and_wait")]
+        self.assertIn("set_backend_dead", shutdown)   # 拒绝新请求，但不清空 pending
+        self.assertIn("pending", shutdown)
+        self.assertIn("SHUTDOWN_POLL", shutdown)
+        self.assertLess(shutdown.index("set_backend_dead"), shutdown.index("drop(be.stdin"))
+        self.assertLess(shutdown.index("drop(be.stdin"), shutdown.index("mark_backend_dead"))
+
     def test_kills_on_run_event_exit(self):
         src = _mainrs()
         self.assertIn("RunEvent::Exit", src)

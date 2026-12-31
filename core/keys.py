@@ -253,30 +253,38 @@ def render_rows(rows, align=None):
 
 # ---------------------------------------------------------------- 文件
 
-def resolve_input_files(target):
-    """mpv 实际会读哪个 input 文件？顺带列出目录里所有候选。"""
+def resolve_input_files(target, roots=None):
+    """mpv 实际会读哪个 input 文件？顺带列出目录里所有候选。
+
+    `roots` 给定时，每个 active / available 文件都必须落在根集合内，越界路径
+    不读取、不出现在返回值中（`~~/` 展开后同样校验）；roots=None 保持旧行为。
+    """
     base = Path(target) if target else None
     active, available, source = [], [], ""
     if not base or not base.is_dir():
         return {"active": [], "available": [], "source": source}
     try:
-        eff = loader.effective_config(base / "mpv.conf")
+        eff = loader.effective_config(base / "mpv.conf", roots=roots)
         values = eff.get("values") or {}
         conf = str(values.get("input-conf", "")).strip()
         if conf:
-            source = T("mpv.conf 里的 input-conf", "input-conf set in mpv.conf",
-                       "input-conf in mpv.conf")
             for part in loader.split_mpv_list(conf):
-                active.append(_resolve_conf_path(part, base))
+                p = _resolve_conf_path(part, base)
+                if loader._inside_roots(p, roots):
+                    active.append(p)
+                    source = source or T("mpv.conf 里的 input-conf",
+                                         "input-conf set in mpv.conf",
+                                         "input-conf in mpv.conf")
     except Exception:
         pass
     default = base / "input.conf"
-    if default.is_file():
+    if default.is_file() and loader._inside_roots(default, roots):
         active.append(default)
         source = source or T("默认的 input.conf", "The default input.conf",
                              "Die Standard-datei input.conf")
     for p in sorted(base.glob("input*.conf")):
-        available.append(p)
+        if loader._inside_roots(p, roots):
+            available.append(p)
     for p in active:
         if p not in available:
             available.append(p)
@@ -297,9 +305,9 @@ def _resolve_conf_path(value, base):
     return p if p.is_absolute() else (Path(base) / v).resolve()
 
 
-def load_keymap(target):
+def load_keymap(target, roots=None):
     """读当前键位表：文件 + 行 + 内置默认 + 冲突提示。"""
-    info = resolve_input_files(target)
+    info = resolve_input_files(target, roots=roots)
     files = []
     for p in info["available"]:
         tf = textio.read(p)
@@ -403,6 +411,15 @@ def needs_promote(path):
     return is_bundled_input(path)
 
 
+def _is_plain_filename(name):
+    """name 必须是纯文件名（不含路径分隔符、不为 . / ..、非空）。"""
+    if not isinstance(name, str) or not name or name in (".", ".."):
+        return False
+    if "/" in name or "\\" in name or "\x00" in name:
+        return False
+    return Path(name).name == name
+
+
 def promote_to_user_file(target, rows, name=USER_INPUT_NAME):
     """把当前编辑结果另存为「你自己的」键位表，并让 mpv.conf 指向它（R-24）。
 
@@ -421,6 +438,13 @@ def promote_to_user_file(target, rows, name=USER_INPUT_NAME):
                                          "Target folder does not exist: {target}",
                                          "Zielverzeichnis existiert nicht: {target}"
                                          ).format(target=target)}
+    if not _is_plain_filename(name):
+        return {"ok": False,
+                "detail": T("文件名不合法：{name}（只允许纯文件名，不能包含路径）",
+                            "Invalid file name: {name} (must be a plain file name without a path)",
+                            "Ungültiger Dateiname: {name} "
+                            "(nur ein reiner Dateiname ohne Pfad erlaubt)"
+                            ).format(name=name)}
     dest = target / name
     if dest.exists():
         return {"ok": False,
